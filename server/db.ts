@@ -1059,6 +1059,63 @@ export async function purgeArchivedTasks(orgId: number) {
   });
 }
 
+export async function requestProjectDeletion(id: number, requestedById: number, orgId: number) {
+  requireOrganizationId(orgId);
+  const db = await getDbOrThrow();
+  return db.transaction(async (tx) => {
+    const [project] = await tx.select({ id: projects.id, deletionRequestedAt: projects.deletionRequestedAt })
+      .from(projects)
+      .where(and(eq(projects.id, id), eq(projects.organizationId, orgId)))
+      .limit(1)
+      .for("update");
+    if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+    if (project.deletionRequestedAt) {
+      throw new TRPCError({ code: "CONFLICT", message: "A deletion request is already pending for this project" });
+    }
+    await tx.update(projects).set({
+      deletionRequestedAt: new Date(),
+      deletionRequestedById: requestedById,
+    }).where(eq(projects.id, id));
+    return { success: true };
+  });
+}
+
+export async function listProjectDeletionRequests(orgId: number) {
+  requireOrganizationId(orgId);
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    id: projects.id,
+    name: projects.name,
+    clientName: projects.clientName,
+    deletionRequestedAt: projects.deletionRequestedAt,
+    requesterName: users.name,
+  })
+    .from(projects)
+    .leftJoin(users, eq(projects.deletionRequestedById, users.id))
+    .where(and(eq(projects.organizationId, orgId), isNotNull(projects.deletionRequestedAt)))
+    .orderBy(desc(projects.deletionRequestedAt));
+}
+
+export async function dismissProjectDeletionRequest(id: number, orgId: number) {
+  requireOrganizationId(orgId);
+  const db = await getDbOrThrow();
+  return db.transaction(async (tx) => {
+    const [project] = await tx.select({ id: projects.id, deletionRequestedAt: projects.deletionRequestedAt })
+      .from(projects)
+      .where(and(eq(projects.id, id), eq(projects.organizationId, orgId)))
+      .limit(1)
+      .for("update");
+    if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+    if (!project.deletionRequestedAt) {
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "There is no pending deletion request" });
+    }
+    await tx.update(projects).set({ deletionRequestedAt: null, deletionRequestedById: null })
+      .where(eq(projects.id, id));
+    return { success: true };
+  });
+}
+
 export async function purgeArchivedProjects(orgId: number) {
   requireOrganizationId(orgId);
   const db = await getDb();
@@ -1067,7 +1124,7 @@ export async function purgeArchivedProjects(orgId: number) {
   const completedProjects = await db
     .select({ id: projects.id })
     .from(projects)
-    .where(and(eq(projects.status, "completed"), eq(projects.organizationId, orgId)));
+    .where(and(eq(projects.status, "completed"), eq(projects.organizationId, orgId), isNull(projects.deletionRequestedAt)));
   await db.execute(sql`SET FOREIGN_KEY_CHECKS = 0`);
   try {
     for (const p of completedProjects) {

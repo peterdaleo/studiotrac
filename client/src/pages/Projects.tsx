@@ -114,6 +114,7 @@ export default function Projects() {
   const canViewFinancials = effectiveRole === "admin" || effectiveRole === "pm";
 
   const { data: projects, isLoading } = trpc.projects.list.useQuery({});
+  const { data: deletionRequests } = trpc.projects.deletionRequests.useQuery(undefined, { enabled: isAdmin });
   const { data: teamMembers } = trpc.teamMembers.list.useQuery();
   const { data: budgetSummary } = trpc.timeAnalytics.allProjectsBudgetSummary.useQuery();
 
@@ -402,6 +403,7 @@ export default function Projects() {
   const activeCount = activeFiltered.length;
   const archivedCount = archivedFiltered.length;
   const totalArchived = projects?.filter((p) => p.status === "completed").length ?? 0;
+  const purgeableArchived = projects?.filter((p) => p.status === "completed" && !p.deletionRequestedAt).length ?? 0;
 
   return (
     <div className="space-y-6">
@@ -500,6 +502,33 @@ export default function Projects() {
           </DialogContent>
         </Dialog>
       </div>
+
+      {isAdmin && (deletionRequests?.length ?? 0) > 0 && (
+        <Card className="border-amber-200 bg-amber-50/50">
+          <CardContent className="p-4 space-y-3">
+            <div>
+              <h2 className="font-semibold text-sm">Deletion requests ({deletionRequests?.length ?? 0})</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">Review each project and confirm explicitly before anything is deleted.</p>
+            </div>
+            <div className="divide-y divide-amber-200/70">
+              {deletionRequests?.map((request) => (
+                <div key={request.id} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium truncate">{request.name}</p>
+                    <p className="text-xs text-muted-foreground">
+                      Requested by {request.requesterName || "a former account"}
+                      {request.deletionRequestedAt ? ` · ${new Date(request.deletionRequestedAt).toLocaleString()}` : ""}
+                    </p>
+                  </div>
+                  <Button variant="outline" size="sm" onClick={() => setLocation(`/projects/${request.id}`)}>
+                    Review
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Filters + View Controls */}
       <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
@@ -615,7 +644,7 @@ export default function Projects() {
                   Archived ({totalArchived})
                 </button>
 
-                {isAdmin && totalArchived > 0 && (
+                {isAdmin && purgeableArchived > 0 && (
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
                       <Button
@@ -631,7 +660,7 @@ export default function Projects() {
                       <AlertDialogHeader>
                         <AlertDialogTitle>Purge Archived Projects?</AlertDialogTitle>
                         <AlertDialogDescription>
-                          This will permanently delete all {totalArchived} completed project{totalArchived !== 1 ? "s" : ""} and all their associated tasks, notes, invoices, and files. This action cannot be undone.
+                          This will permanently delete {purgeableArchived} completed project{purgeableArchived !== 1 ? "s" : ""} without pending deletion requests and all their associated tasks, notes, invoices, and files. Projects awaiting deletion review are excluded. This action cannot be undone.
                         </AlertDialogDescription>
                       </AlertDialogHeader>
                       <AlertDialogFooter>

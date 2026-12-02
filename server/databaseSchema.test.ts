@@ -46,6 +46,15 @@ describe("assertDatabaseSchemaReady", () => {
     });
   });
 
+  it("requires the additive project deletion-request markers and rejects destructive migration SQL", () => {
+    expect(REQUIRED_DATABASE_SCHEMA.projects).toContain("deletionRequestedAt");
+    expect(REQUIRED_DATABASE_SCHEMA.projects).toContain("deletionRequestedById");
+    const migration = readFileSync(new URL("../drizzle/0021_project_deletion_requests.sql", import.meta.url), "utf8");
+    const executableSql = migration.replace(/^\s*--.*$/gm, "");
+    expect(executableSql).toMatch(/ALTER TABLE projects\s+ADD COLUMN deletionRequestedAt timestamp NULL,\s+ADD COLUMN deletionRequestedById int NULL,\s+ALGORITHM=INSTANT;/i);
+    expect(executableSql).not.toMatch(/\b(?:UPDATE|DELETE|DROP|TRUNCATE)\b/i);
+  });
+
   it("uses only an instant additive migration with existing prospects defaulting to non-urgent", () => {
     const migration = readFileSync(new URL("../drizzle/0020_add_prospect_urgent_followup.sql", import.meta.url), "utf8");
     const executableSql = migration.replace(/^\s*--.*$/gm, "");

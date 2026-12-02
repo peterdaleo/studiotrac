@@ -339,6 +339,7 @@ export default function ProjectDetail() {
   const deleteProject = trpc.projects.delete.useMutation({
     onSuccess: () => {
       utils.projects.list.invalidate();
+      utils.projects.deletionRequests.invalidate();
       utils.dashboard.stats.invalidate();
       toast.success("Project deleted");
       setLocation("/projects");
@@ -346,6 +347,34 @@ export default function ProjectDetail() {
     onError: (err) => {
       toast.error("Failed to delete project: " + err.message);
     },
+  });
+  const requestProjectDeletion = trpc.projects.requestDeletion.useMutation({
+    onSuccess: () => {
+      utils.projects.get.invalidate({ id: projectId });
+      utils.projects.list.invalidate();
+      utils.projects.deletionRequests.invalidate();
+      toast.success("Deletion request sent to admins");
+    },
+    onError: (err) => toast.error(`Could not submit deletion request: ${err.message}`),
+  });
+  const dismissDeletionRequest = trpc.projects.dismissDeletionRequest.useMutation({
+    onSuccess: () => {
+      utils.projects.get.invalidate({ id: projectId });
+      utils.projects.list.invalidate();
+      utils.projects.deletionRequests.invalidate();
+      toast.success("Deletion request dismissed");
+    },
+    onError: (err) => toast.error(`Could not dismiss deletion request: ${err.message}`),
+  });
+  const confirmDeletionRequest = trpc.projects.confirmDeletionRequest.useMutation({
+    onSuccess: () => {
+      utils.projects.list.invalidate();
+      utils.projects.deletionRequests.invalidate();
+      utils.dashboard.stats.invalidate();
+      toast.success("Project deleted");
+      setLocation("/projects");
+    },
+    onError: (err) => toast.error(`Failed to confirm project deletion: ${err.message}`),
   });
 
   const createTask = trpc.tasks.create.useMutation({
@@ -2437,28 +2466,100 @@ export default function ProjectDetail() {
             </CardContent>
           </Card>
 
-          {/* Delete Project */}
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button variant="outline" size="sm" className="w-full text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600">
-                <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Delete Project
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Delete Project</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Are you sure you want to delete "{project.name}"? This will permanently remove the project, all its tasks, notes, and files. This action cannot be undone.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>Cancel</AlertDialogCancel>
-                <AlertDialogAction onClick={() => deleteProject.mutate({ id: projectId })} className="bg-red-500 hover:bg-red-600">
-                  Delete Project
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          {project.deletionRequestedAt ? (
+            <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
+              <div>
+                <p className="text-sm font-semibold text-amber-900">Deletion request pending</p>
+                <p className="text-xs text-amber-800 mt-1">
+                  {project.deletionRequestedById === user?.id ? "You submitted this request" : "A PM submitted this request"}
+                  {` on ${new Date(project.deletionRequestedAt).toLocaleString()}. An admin must confirm before the project or its data can be deleted.`}
+                </p>
+              </div>
+              {isAdmin && (
+                <div className="flex flex-wrap gap-2">
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button size="sm" className="bg-red-600 hover:bg-red-700" disabled={confirmDeletionRequest.isPending}>
+                        <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Confirm &amp; Delete Project
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Confirm Project Deletion</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          A PM requested deletion of “{project.name}”. Confirming will permanently remove the project and its associated tasks, notes, invoices, files, and other project data. This cannot be undone.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={() => confirmDeletionRequest.mutate({ id: projectId })}
+                          className="bg-red-600 hover:bg-red-700"
+                        >
+                          Confirm &amp; Delete
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => dismissDeletionRequest.mutate({ id: projectId })}
+                    disabled={dismissDeletionRequest.isPending}
+                  >
+                    {dismissDeletionRequest.isPending ? "Dismissing…" : "Dismiss Request"}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : isAdmin ? (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" size="sm" className="w-full text-red-500 border-red-200 hover:bg-red-50 hover:text-red-600">
+                  <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Delete Project
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Delete Project</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Are you sure you want to delete “{project.name}”? This will permanently remove the project, all its tasks, notes, and files. This action cannot be undone.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction onClick={() => deleteProject.mutate({ id: projectId })} className="bg-red-500 hover:bg-red-600">
+                    Delete Project
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          ) : effectiveRole === "pm" ? (
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button variant="outline" size="sm" className="w-full text-amber-700 border-amber-300 hover:bg-amber-50">
+                  <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Request Project Deletion
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Request Project Deletion</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    Send a deletion request for “{project.name}” to the admins? The project and its data will remain available unless an admin separately confirms deletion.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Cancel</AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={() => requestProjectDeletion.mutate({ id: projectId })}
+                    disabled={requestProjectDeletion.isPending}
+                  >
+                    {requestProjectDeletion.isPending ? "Sending…" : "Send Request"}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          ) : null}
         </div>
       </div>
     </div>

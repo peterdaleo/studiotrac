@@ -684,6 +684,22 @@ export const appRouter = router({
 
       return db.updateProject(id, data);
     }),
+    deletionRequests: adminProcedure.query(({ ctx }) => db.listProjectDeletionRequests(ctx.organizationId)),
+    requestDeletion: adminOrPmProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
+      await assertTenantEntity("project", input.id, ctx.organizationId);
+      return db.requestProjectDeletion(input.id, ctx.user.id, ctx.organizationId);
+    }),
+    dismissDeletionRequest: adminProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
+      await assertTenantEntity("project", input.id, ctx.organizationId);
+      return db.dismissProjectDeletionRequest(input.id, ctx.organizationId);
+    }),
+    confirmDeletionRequest: adminProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
+      const project = await assertTenantEntity("project", input.id, ctx.organizationId);
+      if (!project.deletionRequestedAt) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "There is no pending deletion request" });
+      }
+      return db.deleteProject(input.id);
+    }),
     delete: adminProcedure.input(z.object({ id: z.number() })).mutation(async ({ input, ctx }) => {
       await assertTenantEntity("project", input.id, ctx.organizationId);
       return db.deleteProject(input.id);
