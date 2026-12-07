@@ -1373,8 +1373,7 @@ export const appRouter = router({
         }),
       )
       .mutation(async ({ input }) => {
-        await db.createWaitlistSignup(input);
-        return { success: true };
+        return db.createWaitlistSignup(input);
       }),
 
     // Alias for the marketing site form
@@ -1388,8 +1387,7 @@ export const appRouter = router({
         }),
       )
       .mutation(async ({ input }) => {
-        await db.createWaitlistSignup(input);
-        return { success: true };
+        return db.createWaitlistSignup(input);
       }),
 
     // Super-admin only: list all signups

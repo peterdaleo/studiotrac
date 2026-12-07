@@ -3,6 +3,7 @@ import { assertDatabaseSchemaReady } from "./databaseSchema";
 import { eq, desc, asc, and, sql, lte, gte, ne, isNull, isNotNull, or, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { createPool } from "mysql2";
+import { createHash } from "node:crypto";
 import type { AnyMySqlColumn } from "drizzle-orm/mysql-core";
 import { TRPCError } from "@trpc/server";
 import { nanoid } from "nanoid";
@@ -2731,10 +2732,92 @@ export async function getAllProjectsBudgetSummary(orgId?: number | null) {
 
 // ── Waitlist Signups ───────────────────────────────────────────────
 
-export async function createWaitlistSignup(data: InsertWaitlistSignup): Promise<void> {
+export async function createWaitlistSignup(data: InsertWaitlistSignup): Promise<{ success: true; created: boolean }> {
   const db = await getDb();
-  if (!db) { console.warn("[Database] Cannot create waitlist signup: database not available"); return; }
-  await db.insert(waitlistSignups).values(data);
+  if (!db) throw new Error("Database not available");
+
+  // GET_LOCK is connection-scoped; pin one pool connection for lock, check, insert, and release.
+  // Hashing keeps the lock name within MySQL's 64-character limit without exposing email addresses.
+  type WaitlistConnection = {
+    execute(query: string, values?: unknown[]): Promise<[unknown, unknown]>;
+    beginTransaction(): Promise<void>;
+    commit(): Promise<void>;
+    rollback(): Promise<void>;
+    release(): void;
+    destroy(): void;
+  };
+  const pool = db.$client as unknown as { promise(): { getConnection(): Promise<WaitlistConnection> } };
+  const connection = await pool.promise().getConnection();
+  const normalizedEmail = data.email.trim().toLowerCase();
+  const lockSuffix = createHash("sha256").update(normalizedEmail).digest("hex").slice(0, 48);
+  const lockName = `studiotrac:wl:${lockSuffix}`;
+  let lockAcquired = false;
+  let lockAttempted = false;
+  let lockResponseReceived = false;
+  let transactionStarted = false;
+  let connectionReusable = true;
+  let operationError: unknown;
+  let cleanupError = false;
+  let created = false;
+
+  try {
+    lockAttempted = true;
+    const [lockRows] = await connection.execute("SELECT GET_LOCK(?, 10) AS acquired", [lockName]) as [Array<{ acquired: number | null }>, unknown];
+    lockResponseReceived = true;
+    if (lockRows[0]?.acquired !== 1) throw new Error("Could not acquire waitlist signup lock");
+    lockAcquired = true;
+
+    transactionStarted = true;
+    await connection.beginTransaction();
+    const [existingRows] = await connection.execute(
+      "SELECT id FROM waitlist_signups WHERE LOWER(TRIM(email)) = ? LIMIT 1",
+      [normalizedEmail],
+    ) as [Array<{ id: number }>, unknown];
+
+    if (existingRows.length > 0) {
+      await connection.rollback();
+      transactionStarted = false;
+    } else {
+      await connection.execute(
+        "INSERT INTO waitlist_signups (name, email, firmName, firmSize) VALUES (?, ?, ?, ?)",
+        [data.name, data.email, data.firmName, data.firmSize],
+      );
+      await connection.commit();
+      transactionStarted = false;
+      created = true;
+    }
+  } catch (error) {
+    operationError = error;
+    // If the GET_LOCK response was lost, the server may still own the lock on this session.
+    if (lockAttempted && !lockResponseReceived) connectionReusable = false;
+    if (transactionStarted) {
+      try {
+        await connection.rollback();
+        transactionStarted = false;
+      } catch {
+        connectionReusable = false;
+      }
+    }
+  } finally {
+    if (lockAcquired) {
+      try {
+        const [releaseRows] = await connection.execute("SELECT RELEASE_LOCK(?) AS released", [lockName]) as [Array<{ released: number | null }>, unknown];
+        if (releaseRows[0]?.released !== 1) {
+          cleanupError = true;
+          connectionReusable = false;
+        }
+      } catch {
+        cleanupError = true;
+        connectionReusable = false;
+      }
+    }
+    if (connectionReusable) connection.release();
+    else connection.destroy();
+  }
+
+  if (operationError) throw operationError;
+  if (cleanupError) throw new Error("Unable to safely release waitlist signup lock");
+  return { success: true, created };
 }
 
 export async function listWaitlistSignups(): Promise<WaitlistSignup[]> {
