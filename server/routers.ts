@@ -1368,8 +1368,8 @@ export const appRouter = router({
         z.object({
           name: z.string().min(1).max(255),
           email: z.string().email().max(320),
-          firmName: z.string().min(1).max(255),
-          firmSize: z.string().min(1).max(64),
+          firmName: z.string().min(1).max(255).optional().transform((value) => value ?? ""),
+          firmSize: z.string().min(1).max(64).optional().transform((value) => value ?? ""),
         }),
       )
       .mutation(async ({ input }) => {
@@ -1382,8 +1382,8 @@ export const appRouter = router({
         z.object({
           name: z.string().min(1).max(255),
           email: z.string().email().max(320),
-          firmName: z.string().min(1).max(255),
-          firmSize: z.string().min(1).max(64),
+          firmName: z.string().min(1).max(255).optional().transform((value) => value ?? ""),
+          firmSize: z.string().min(1).max(64).optional().transform((value) => value ?? ""),
         }),
       )
       .mutation(async ({ input }) => {
