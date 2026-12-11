@@ -254,6 +254,10 @@ function ProjectTeamSection({ projectId, teamMembers, canEdit }: { projectId: nu
   );
 }
 
+function isShareTokenExpired(expiresAt: Date | string | null | undefined) {
+  return expiresAt != null && new Date(expiresAt).getTime() <= Date.now();
+}
+
 export default function ProjectDetail() {
   const params = useParams<{ id: string }>();
   const projectId = Number(params.id);
@@ -611,6 +615,42 @@ export default function ProjectDetail() {
     },
   });
 
+  const reenableShareToken = trpc.shareTokens.reenable.useMutation({
+    onSuccess: () => {
+      utils.shareTokens.list.invalidate({ projectId });
+      if (project?.clientName) utils.shareTokens.listForClient.invalidate({ clientName: project.clientName });
+      toast.success("Share link re-enabled");
+    },
+    onError: (err) => toast.error(err.message),
+  });
+
+  const renderReenableControl = (st: any) => {
+    if (!isAdmin || st.isActive || isShareTokenExpired(st.expiresAt)) return null;
+    return (
+      <AlertDialog key={`reenable-${st.id}`}>
+        <AlertDialogTrigger asChild>
+          <Button variant="outline" size="sm" className="h-7 px-2">
+            <RotateCcw className="h-3.5 w-3.5 mr-1" /> Re-enable
+          </Button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Re-enable this client portal link?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Anyone who still has the old URL will be able to use it again. The link’s current expiry date, if any, will stay unchanged.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={reenableShareToken.isPending} onClick={() => reenableShareToken.mutate({ id: st.id })}>
+              Re-enable Link
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+  };
+
   const getMemberName = (id: number | null) =>
     teamMembers?.find((m) => m.id === id)?.name ?? "Unassigned";
 
@@ -858,6 +898,7 @@ export default function ProjectDetail() {
                                 Expires {new Date(st.expiresAt).toLocaleDateString()}
                               </span>
                             )}
+                            {isShareTokenExpired(st.expiresAt) && <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-200">Expired</Badge>}
                             {!st.isActive && <Badge variant="outline" className="text-[10px] text-red-500 border-red-200">Revoked</Badge>}
                           </div>
                         </div>
@@ -896,6 +937,7 @@ export default function ProjectDetail() {
                             </Tooltip>
                           </>
                         )}
+                        {renderReenableControl(st)}
                       </div>
                     ))}
                   </div>
@@ -935,6 +977,7 @@ export default function ProjectDetail() {
                                   {st.expiresAt && (
                                     <span className="text-amber-600">Expires {new Date(st.expiresAt).toLocaleDateString()}</span>
                                   )}
+                                  {isShareTokenExpired(st.expiresAt) && <Badge variant="outline" className="text-[10px] text-amber-700 border-amber-200">Expired</Badge>}
                                   {!st.isActive && <Badge variant="outline" className="text-[10px] text-red-500 border-red-200">Revoked</Badge>}
                                 </div>
                               </div>
@@ -973,6 +1016,7 @@ export default function ProjectDetail() {
                                   </Tooltip>
                                 </>
                               )}
+                              {renderReenableControl(st)}
                             </div>
                           ))}
                         </div>

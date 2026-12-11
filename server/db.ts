@@ -1,6 +1,6 @@
 import { requireOrganizationId } from "./organizationScope";
 import { assertDatabaseSchemaReady } from "./databaseSchema";
-import { eq, desc, asc, and, sql, lte, gte, ne, isNull, isNotNull, or, inArray } from "drizzle-orm";
+import { eq, desc, asc, and, sql, lte, gte, gt, ne, isNull, isNotNull, or, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { createPool } from "mysql2";
 import { createHash } from "node:crypto";
@@ -1672,6 +1672,18 @@ export async function revokeShareToken(id: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   await db.update(clientShareTokens).set({ isActive: false }).where(eq(clientShareTokens.id, id));
+}
+export async function reenableShareToken(id: number, organizationId: number) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const now = new Date();
+  const updated = await db.update(clientShareTokens).set({ isActive: true }).where(and(
+    eq(clientShareTokens.id, id),
+    eq(clientShareTokens.organizationId, organizationId),
+    eq(clientShareTokens.isActive, false),
+    or(isNull(clientShareTokens.expiresAt), gt(clientShareTokens.expiresAt, now)),
+  ));
+  return Number((updated[0] as { affectedRows?: number } | undefined)?.affectedRows ?? 0) > 0;
 }
 export async function getPublicClientData(clientName: string, organizationId: number) {
   const db = await getDb();

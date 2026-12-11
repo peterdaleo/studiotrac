@@ -1060,6 +1060,14 @@ export const appRouter = router({
       const expiresAt = input.expiresInDays ? new Date(Date.now() + input.expiresInDays * 86400000) : null;
       return db.createShareToken({ clientName: input.clientName, token, label: input.label || `All ${input.clientName} Projects`, isActive: true, expiresAt, createdById: ctx.user.id, organizationId: ctx.organizationId });
     }),
+    reenable: adminProcedure.input(z.object({ id: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
+      await assertTenantEntity("shareToken", input.id, ctx.organizationId);
+      const reenabled = await db.reenableShareToken(input.id, ctx.organizationId);
+      if (!reenabled) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Only revoked, non-expired links can be re-enabled." });
+      }
+      return { success: true };
+    }),
     revoke: protectedProcedure.input(z.object({ id: z.number() })).mutation(async ({ input, ctx }) => {
       await assertTenantEntity("shareToken", input.id, ctx.organizationId);
       return db.revokeShareToken(input.id);
