@@ -332,7 +332,11 @@ export default function CoordinationSheet() {
                     onClick={() => {
                       const shortcut = buildCoordinationShortcut(sheet.projectName, window.location.href, navigator.userAgent);
                       downloadCoordinationShortcut(shortcut);
-                      toast.success("Shortcut downloaded — drag it to your desktop!");
+                      toast.success(
+                        shortcut.filename.endsWith(".html")
+                          ? "Browser launcher downloaded — move it to your desktop!"
+                          : "Shortcut downloaded — drag it to your desktop!"
+                      );
                     }}
                   >
                     <Monitor className="h-3.5 w-3.5" />
