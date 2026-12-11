@@ -1649,6 +1649,44 @@ export default function ProjectDetail() {
             </CardContent>
           </Card>
 
+          {(isAdmin || effectiveRole === "pm") && (
+            <Card className="border-0 shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                  <MessageSquare className="h-4 w-4 text-muted-foreground" />
+                  Client Portal Coordination
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {coordinationSheet?.clientToken ? (
+                  <>
+                    <div className="flex items-start gap-2">
+                      <Checkbox
+                        id="client-portal-coordination-visible"
+                        checked={Boolean(project?.clientPortalCoordinationVisible)}
+                        disabled={updateProject.isPending}
+                        onCheckedChange={(checked) => updateProject.mutate({
+                          id: projectId,
+                          clientPortalCoordinationVisible: checked === true,
+                        })}
+                      />
+                      <Label htmlFor="client-portal-coordination-visible" className="text-sm leading-5 cursor-pointer">
+                        Show Project Coordination in Client Portal
+                      </Label>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      The client view includes only items marked visible to the client. Its no-login link can be forwarded, so keep the sheet client-safe. The team sheet and project-folder link are not included.
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Create an active coordination sheet above before enabling it in the client portal.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          )}
+
           {/* Notes */}
           <Card className="border-0 shadow-sm">
             <CardHeader className="pb-3">

@@ -633,10 +633,20 @@ export const appRouter = router({
       billingChangeNotes: z.string().optional().nullable(),
       driveFolderUrl: z.string().optional().nullable(),
       clientPortalFolderVisible: z.boolean().optional(),
+      clientPortalCoordinationVisible: z.boolean().optional(),
     })).mutation(async ({ input, ctx }) => {
       const { id, ...data } = input;
       await assertTenantEntity("project", id, ctx.organizationId);
       if (data.projectManagerId !== undefined) await assertTenantReference("teamMember", data.projectManagerId, ctx.organizationId);
+      if (data.clientPortalCoordinationVisible === true) {
+        const sheet = await db.getCoordinationSheetByProject(id);
+        if (!sheet?.clientToken) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Create an active coordination sheet with a client view before showing it in the portal.",
+          });
+        }
+      }
 
       // If completionPercentage is being updated, check for milestone triggers
       if (data.completionPercentage !== undefined) {
@@ -1555,7 +1565,13 @@ export const appRouter = router({
       const itemIds = items.map(i => i.id);
       const attachments = await db.listCoordinationAttachments(itemIds);
       const lightAttachments = attachments.map(({ fileData, ...rest }) => rest);
-      const { token: _internalToken, clientToken: _clientToken, collaboratorToken: _collaboratorToken, ...clientSheet } = sheet;
+      const {
+        token: _internalToken,
+        clientToken: _clientToken,
+        collaboratorToken: _collaboratorToken,
+        sharedFolderUrl: _sharedFolderUrl,
+        ...clientSheet
+      } = sheet;
       return { error: null, sheet: clientSheet, items, attachments: lightAttachments, subscribers: [], isClientView: true };
     }),
 

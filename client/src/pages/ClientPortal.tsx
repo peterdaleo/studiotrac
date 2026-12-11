@@ -136,6 +136,39 @@ function ProjectCard({ project, notes, files }: { project: any; notes: any[]; fi
             </Card>
           )}
 
+          {/* Client coordination is returned only when an Admin/PM enabled it and an active client token exists. */}
+          {project.clientCoordinationPath && (
+            <Card className="border shadow-sm">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base font-semibold flex items-center gap-2">
+                  <MessageSquare className="h-4 w-4 text-slate-400" />
+                  Project Coordination
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="overflow-hidden rounded-md border bg-white">
+                  <iframe
+                    src={project.clientCoordinationPath}
+                    title={`${project.name} client coordination sheet`}
+                    loading="lazy"
+                    referrerPolicy="strict-origin-when-cross-origin"
+                    className="block w-full border-0"
+                    style={{ height: "min(65vh, 560px)", minHeight: 320 }}
+                  />
+                </div>
+                <Button asChild variant="outline" className="w-full h-9">
+                  <a href={project.clientCoordinationPath} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink className="h-3.5 w-3.5 mr-2" />
+                    Open full sheet
+                  </a>
+                </Button>
+                <p className="text-xs text-slate-500">
+                  Only client-visible coordination items appear here. Internal notes and team-only items stay in the project team view.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
           {/* Client-Visible Notes */}
           {notes && notes.length > 0 && (
             <Card className="border shadow-sm">

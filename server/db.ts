@@ -33,6 +33,7 @@ import {
 import { getSubBudgetCapContribution, type ProjectSubBudgetSummary, type SubBudgetItem, type SubBudgetOption } from "../shared/subBudgets";
 import { getLocalUploadKey, getLocalUploadUrl } from "./_core/protectedUploadRoute";
 import { TASK_ASSIGNMENT_NOTIFICATION_TITLE } from "../shared/taskNotifications";
+import { getClientCoordinationPath } from "../shared/clientPortalCoordination";
 import {
   applyProjectBillingUpdate,
   buildUserBillingRateMap,
@@ -1697,6 +1698,9 @@ export async function getPublicClientData(clientName: string, organizationId: nu
       const manager = await db.select().from(teamMembers).where(eq(teamMembers.id, project.projectManagerId)).limit(1);
       managerName = manager[0]?.name ?? null;
     }
+    const coordinationSheet = project.clientPortalCoordinationVisible
+      ? await getCoordinationSheetByProject(project.id)
+      : null;
     return {
       project: {
         id: project.id,
@@ -1715,6 +1719,7 @@ export async function getPublicClientData(clientName: string, organizationId: nu
         billingOk: project.billingOk,
         description: project.description,
         driveFolderUrl: project.clientPortalFolderVisible ? project.driveFolderUrl : null,
+        clientCoordinationPath: getClientCoordinationPath(project.clientPortalCoordinationVisible, coordinationSheet),
         managerName,
       },
       notes: visibleNotes,
@@ -1745,6 +1750,9 @@ export async function getPublicProjectData(projectId: number) {
     const manager = await db.select().from(teamMembers).where(eq(teamMembers.id, project[0].projectManagerId)).limit(1);
     managerName = manager[0]?.name ?? null;
   }
+  const coordinationSheet = project[0].clientPortalCoordinationVisible
+    ? await getCoordinationSheetByProject(projectId)
+    : null;
   return {
     project: {
       name: project[0].name,
@@ -1762,6 +1770,7 @@ export async function getPublicProjectData(projectId: number) {
       billingOk: project[0].billingOk,
       description: project[0].description,
       driveFolderUrl: project[0].clientPortalFolderVisible ? project[0].driveFolderUrl : null,
+      clientCoordinationPath: getClientCoordinationPath(project[0].clientPortalCoordinationVisible, coordinationSheet),
       managerName,
     },
     notes: visibleNotes,

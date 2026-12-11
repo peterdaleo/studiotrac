@@ -295,6 +295,7 @@ export default function CoordinationSheet() {
   }
 
   const sheet = data.sheet;
+  const sharedFolderUrl = "sharedFolderUrl" in sheet ? sheet.sharedFolderUrl : null;
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -309,12 +310,12 @@ export default function CoordinationSheet() {
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {/* Shared Folder link */}
-              {sheet.sharedFolderUrl && (
+              {sharedFolderUrl && (
                 <Button
                   variant="outline"
                   size="sm"
                   className="gap-1.5 border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100 hover:border-emerald-400 hover:text-emerald-800 font-medium shadow-sm"
-                  onClick={() => window.open(sheet.sharedFolderUrl!, '_blank')}
+                  onClick={() => window.open(sharedFolderUrl, '_blank')}
                 >
                   <FolderOpen className="h-3.5 w-3.5" />
                   <span className="hidden sm:inline">Project Files</span>
