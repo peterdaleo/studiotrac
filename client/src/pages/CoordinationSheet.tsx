@@ -8,6 +8,7 @@ import {
 } from "@shared/coordinationAttachments";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -322,26 +323,36 @@ export default function CoordinationSheet() {
                 </Button>
               )}
               {/* Create Desktop Shortcut */}
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="gap-1.5 border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100 hover:border-blue-400 hover:text-blue-800 font-medium shadow-sm"
-                  onClick={() => {
-                    const shortcut = buildCoordinationShortcut(sheet.projectName, window.location.href, navigator.userAgent);
-                    downloadCoordinationShortcut(shortcut);
-                    toast.success("Shortcut downloaded — drag it to your desktop!");
-                  }}
-              >
-                <Monitor className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Create Desktop Shortcut</span>
-              </Button>
-              {!isCollaboratorView && <Dialog open={subscribeOpen} onOpenChange={setSubscribeOpen}>
-                <DialogTrigger asChild>
-                  <Button variant="outline" size="sm" className="gap-1.5">
-                    <Bell className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Notify</span>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="gap-1.5 border-blue-300 text-blue-700 bg-blue-50 hover:bg-blue-100 hover:border-blue-400 hover:text-blue-800 font-medium shadow-sm"
+                    onClick={() => {
+                      const shortcut = buildCoordinationShortcut(sheet.projectName, window.location.href, navigator.userAgent);
+                      downloadCoordinationShortcut(shortcut);
+                      toast.success("Shortcut downloaded — drag it to your desktop!");
+                    }}
+                  >
+                    <Monitor className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Create Desktop Shortcut</span>
                   </Button>
-                </DialogTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Create a desktop shortcut for this coordination sheet.</TooltipContent>
+              </Tooltip>
+              {!isCollaboratorView && <Dialog open={subscribeOpen} onOpenChange={setSubscribeOpen}>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DialogTrigger asChild>
+                      <Button variant="outline" size="sm" className="gap-1.5">
+                        <Bell className="h-3.5 w-3.5" />
+                        <span className="hidden sm:inline">Notify</span>
+                      </Button>
+                    </DialogTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">Manage notifications for this coordination sheet.</TooltipContent>
+                </Tooltip>
                 <DialogContent>
                   <DialogHeader>
                     <DialogTitle>Notifications</DialogTitle>
@@ -356,10 +367,15 @@ export default function CoordinationSheet() {
                   />
                 </DialogContent>
               </Dialog>}
-              {!isCollaboratorView && <Button size="sm" className="gap-1.5" onClick={() => setNewItemOpen(true)}>
-                <Plus className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">New Item</span>
-              </Button>}
+              {!isCollaboratorView && <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button size="sm" className="gap-1.5" onClick={() => setNewItemOpen(true)}>
+                    <Plus className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">New Item</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Create a new coordination item.</TooltipContent>
+              </Tooltip>}
             </div>
           </div>
         </div>
