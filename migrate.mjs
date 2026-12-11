@@ -1,7 +1,8 @@
 import mysql from 'mysql2/promise';
 import { readFileSync } from 'fs';
 
-const DB_URL = 'mysql://root:HXecGJWYANGehTlEeJyOjIUpMtzCWMPR@yamabiko.proxy.rlwy.net:28988/railway';
+const DB_URL = process.env.DATABASE_URL;
+if (!DB_URL) throw new Error('DATABASE_URL is required');
 const ORG_ID = 1;
 const PETER_USER_ID = 1;
 
