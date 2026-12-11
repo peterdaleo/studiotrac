@@ -136,7 +136,7 @@ function ProjectCard({ project, notes, files }: { project: any; notes: any[]; fi
             </Card>
           )}
 
-          {/* Client coordination is returned only when an Admin/PM enabled it and an active client token exists. */}
+          {/* Active coordination sheets appear automatically through their dedicated client-view token. */}
           {project.clientCoordinationPath && (
             <Card className="border shadow-sm">
               <CardHeader className="pb-3">

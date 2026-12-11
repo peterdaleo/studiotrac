@@ -633,20 +633,10 @@ export const appRouter = router({
       billingChangeNotes: z.string().optional().nullable(),
       driveFolderUrl: z.string().optional().nullable(),
       clientPortalFolderVisible: z.boolean().optional(),
-      clientPortalCoordinationVisible: z.boolean().optional(),
     })).mutation(async ({ input, ctx }) => {
       const { id, ...data } = input;
       await assertTenantEntity("project", id, ctx.organizationId);
       if (data.projectManagerId !== undefined) await assertTenantReference("teamMember", data.projectManagerId, ctx.organizationId);
-      if (data.clientPortalCoordinationVisible === true) {
-        const sheet = await db.getCoordinationSheetByProject(id);
-        if (!sheet?.clientToken) {
-          throw new TRPCError({
-            code: "BAD_REQUEST",
-            message: "Create an active coordination sheet with a client view before showing it in the portal.",
-          });
-        }
-      }
 
       // If completionPercentage is being updated, check for milestone triggers
       if (data.completionPercentage !== undefined) {

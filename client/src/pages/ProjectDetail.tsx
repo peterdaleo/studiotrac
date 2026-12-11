@@ -1702,29 +1702,16 @@ export default function ProjectDetail() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                {coordinationSheet?.clientToken ? (
+                {coordinationSheet?.isActive ? (
                   <>
-                    <div className="flex items-start gap-2">
-                      <Checkbox
-                        id="client-portal-coordination-visible"
-                        checked={Boolean(project?.clientPortalCoordinationVisible)}
-                        disabled={updateProject.isPending}
-                        onCheckedChange={(checked) => updateProject.mutate({
-                          id: projectId,
-                          clientPortalCoordinationVisible: checked === true,
-                        })}
-                      />
-                      <Label htmlFor="client-portal-coordination-visible" className="text-sm leading-5 cursor-pointer">
-                        Show Project Coordination in Client Portal
-                      </Label>
-                    </div>
+                    <p className="text-sm">An active coordination sheet is displayed automatically in the Client Portal.</p>
                     <p className="text-xs text-muted-foreground">
-                      The client view includes only items marked visible to the client. Its no-login link can be forwarded, so keep the sheet client-safe. The team sheet and project-folder link are not included.
+                      Only items marked Visible to Client appear. This no-login link can be forwarded; keep client-visible items client-safe. The client view does not include team or collaborator links, or the project-folder link.
                     </p>
                   </>
                 ) : (
                   <p className="text-sm text-muted-foreground">
-                    Create an active coordination sheet above before enabling it in the client portal.
+                    Create an active coordination sheet to display its client-visible items automatically in the Client Portal.
                   </p>
                 )}
               </CardContent>

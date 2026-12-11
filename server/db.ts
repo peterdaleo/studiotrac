@@ -1710,9 +1710,7 @@ export async function getPublicClientData(clientName: string, organizationId: nu
       const manager = await db.select().from(teamMembers).where(eq(teamMembers.id, project.projectManagerId)).limit(1);
       managerName = manager[0]?.name ?? null;
     }
-    const coordinationSheet = project.clientPortalCoordinationVisible
-      ? await getCoordinationSheetByProject(project.id)
-      : null;
+    const coordinationSheet = await getCoordinationSheetByProject(project.id);
     return {
       project: {
         id: project.id,
@@ -1731,7 +1729,7 @@ export async function getPublicClientData(clientName: string, organizationId: nu
         billingOk: project.billingOk,
         description: project.description,
         driveFolderUrl: project.clientPortalFolderVisible ? project.driveFolderUrl : null,
-        clientCoordinationPath: getClientCoordinationPath(project.clientPortalCoordinationVisible, coordinationSheet),
+        clientCoordinationPath: getClientCoordinationPath(coordinationSheet),
         managerName,
       },
       notes: visibleNotes,
@@ -1762,9 +1760,7 @@ export async function getPublicProjectData(projectId: number) {
     const manager = await db.select().from(teamMembers).where(eq(teamMembers.id, project[0].projectManagerId)).limit(1);
     managerName = manager[0]?.name ?? null;
   }
-  const coordinationSheet = project[0].clientPortalCoordinationVisible
-    ? await getCoordinationSheetByProject(projectId)
-    : null;
+  const coordinationSheet = await getCoordinationSheetByProject(projectId);
   return {
     project: {
       name: project[0].name,
@@ -1782,7 +1778,7 @@ export async function getPublicProjectData(projectId: number) {
       billingOk: project[0].billingOk,
       description: project[0].description,
       driveFolderUrl: project[0].clientPortalFolderVisible ? project[0].driveFolderUrl : null,
-      clientCoordinationPath: getClientCoordinationPath(project[0].clientPortalCoordinationVisible, coordinationSheet),
+      clientCoordinationPath: getClientCoordinationPath(coordinationSheet),
       managerName,
     },
     notes: visibleNotes,
@@ -3112,6 +3108,16 @@ export async function ensureCoordinationCollaboratorToken(sheetId: number): Prom
   return sheet ?? null;
 }
 
+/** Lazily creates the client-only capability for sheets created before client views existed. */
+export async function ensureCoordinationClientToken(sheetId: number): Promise<CoordinationSheet | null> {
+  const db = await getDbOrThrow();
+  await db.update(coordinationSheets)
+    .set({ clientToken: nanoid(24) })
+    .where(and(eq(coordinationSheets.id, sheetId), isNull(coordinationSheets.clientToken)));
+  const [sheet] = await db.select().from(coordinationSheets).where(eq(coordinationSheets.id, sheetId));
+  return sheet ?? null;
+}
+
 // Look up a sheet by either the main token or the client token (for public mutations)
 export async function getCoordinationSheetByAnyToken(token: string): Promise<CoordinationSheet | null> {
   try {
@@ -3131,7 +3137,8 @@ export async function getCoordinationSheetByProject(projectId: number): Promise<
     const db = await getDbOrThrow();
     const [sheet] = await db.select().from(coordinationSheets)
       .where(and(eq(coordinationSheets.projectId, projectId), eq(coordinationSheets.isActive, true)));
-    return sheet ?? null;
+    if (!sheet) return null;
+    return sheet.clientToken ? sheet : await ensureCoordinationClientToken(sheet.id);
   } catch (error) {
     if (isMissingTableError(error)) return null;
     throw error;

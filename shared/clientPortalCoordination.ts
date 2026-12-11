@@ -4,10 +4,7 @@ export type ClientCoordinationCapability = {
 } | null | undefined;
 
 /** Returns only the dedicated client-view route; never falls back to team or collaborator tokens. */
-export function getClientCoordinationPath(
-  enabled: boolean,
-  sheet: ClientCoordinationCapability,
-): string | null {
-  if (!enabled || !sheet?.isActive || !sheet.clientToken) return null;
+export function getClientCoordinationPath(sheet: ClientCoordinationCapability): string | null {
+  if (!sheet?.isActive || !sheet.clientToken) return null;
   return `/coordination/client/${encodeURIComponent(sheet.clientToken)}`;
 }

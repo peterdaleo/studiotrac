@@ -104,7 +104,6 @@ export const projects = mysqlTable("projects", {
   revenueTargetCents: int("revenueTargetCents").default(0).notNull(),
   driveFolderUrl: varchar("driveFolderUrl", { length: 2048 }),
   clientPortalFolderVisible: boolean("clientPortalFolderVisible").default(false).notNull(),
-  clientPortalCoordinationVisible: boolean("clientPortalCoordinationVisible").default(false).notNull(),
   deletionRequestedAt: timestamp("deletionRequestedAt"),
   deletionRequestedById: int("deletionRequestedById"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
