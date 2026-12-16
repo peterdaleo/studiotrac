@@ -29,6 +29,7 @@ describe("project kickoff checklist route", () => {
     checklist.items[UNIVERSAL_KICKOFF_GROUPS[0].items[0].id] = {
       status: "waived",
       reason: "",
+      details: "Owner contact is pending confirmation.",
     };
 
     await expect(
@@ -88,6 +89,10 @@ describe("project kickoff checklist route", () => {
       .spyOn(db, "saveProjectKickoffChecklist")
       .mockResolvedValue({ success: true, followUpTaskId: 22 } as any);
     const checklist = createDefaultKickoffChecklist();
+    checklist.items[UNIVERSAL_KICKOFF_GROUPS[0].items[0].id] = {
+      status: "pending",
+      details: "Client owner contact will be confirmed at kickoff.",
+    };
 
     await expect(
       caller("pm").projects.saveKickoffChecklist({
@@ -97,6 +102,28 @@ describe("project kickoff checklist route", () => {
       })
     ).resolves.toEqual({ success: true, followUpTaskId: 22 });
     expect(save).toHaveBeenCalledWith(7, "new_building", checklist, 42);
+  });
+
+  it("rejects inline details longer than the supported limit", async () => {
+    vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue({
+      id: 7,
+      organizationId: 42,
+    } as any);
+    const save = vi.spyOn(db, "saveProjectKickoffChecklist");
+    const checklist = createDefaultKickoffChecklist();
+    checklist.items[UNIVERSAL_KICKOFF_GROUPS[0].items[0].id] = {
+      status: "pending",
+      details: "x".repeat(1001),
+    };
+
+    await expect(
+      caller("pm").projects.saveKickoffChecklist({
+        projectId: 7,
+        projectType: null,
+        checklist,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(save).not.toHaveBeenCalled();
   });
 
   it("denies ordinary staff before invoking checklist persistence", async () => {

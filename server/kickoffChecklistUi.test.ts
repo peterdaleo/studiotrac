@@ -40,11 +40,16 @@ describe("kickoff checklist presentation", () => {
   });
 
   it("shows the full checklist editor expanded during new-project creation", () => {
+    const checklist = createDefaultKickoffChecklist();
+    checklist.items["universal.client_contacts"] = {
+      status: "pending",
+      details: "Project sponsor is the facilities director.",
+    };
     const markup = renderToStaticMarkup(
       React.createElement(KickoffChecklist, {
         mode: "create",
         projectType: "new_building",
-        checklistValue: createDefaultKickoffChecklist(),
+        checklistValue: checklist,
         canEdit: true,
       })
     );
@@ -52,6 +57,27 @@ describe("kickoff checklist presentation", () => {
     expect(markup).toContain("Client &amp; Decision-Making");
     expect(markup).toContain("New Building Readiness");
     expect(markup).toContain("Skip checklist");
+    expect(markup).toContain("Relevant information (optional)");
+    expect(markup).toContain("Project sponsor is the facilities director.");
     expect(markup).not.toContain("Save checklist");
+  });
+
+  it("shows saved item details when a viewer cannot edit the checklist", () => {
+    const checklist = createDefaultKickoffChecklist();
+    checklist.items["universal.client_contacts"] = {
+      status: "complete",
+      details: "Project sponsor is the facilities director.",
+    };
+    const markup = renderToStaticMarkup(
+      React.createElement(KickoffChecklist, {
+        mode: "create",
+        projectType: "addition",
+        checklistValue: checklist,
+        canEdit: false,
+      })
+    );
+
+    expect(markup).toContain("Project sponsor is the facilities director.");
+    expect(markup).not.toContain("<textarea");
   });
 });

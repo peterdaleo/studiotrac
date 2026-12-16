@@ -15,6 +15,7 @@ export type KickoffItemStatus = "pending" | "complete" | "waived";
 export type KickoffChecklistItemState = {
   status: KickoffItemStatus;
   reason?: string;
+  details?: string;
 };
 export type KickoffChecklistRecord = {
   version: 1;
@@ -254,6 +255,7 @@ export function normalizeKickoffChecklist(
     normalized.items[id] = {
       status: state.status,
       reason: typeof state.reason === "string" ? state.reason : "",
+      ...(typeof state.details === "string" ? { details: state.details } : {}),
     };
   }
   normalized.skipped = candidate.skipped === true;
@@ -290,9 +292,10 @@ export function buildKickoffFollowupDescription(
   const intro = checklist.skipped
     ? "The kickoff checklist was skipped. Confirm the missing readiness information below; proceeding without it may mean essential information is missed."
     : "Follow up on the project information that is still unconfirmed in the kickoff checklist.";
-  const lines = pending.map(
-    ({ groupTitle, item }) => `- ${groupTitle}: ${item.label}`
-  );
+  const lines = pending.map(({ groupTitle, item }) => {
+    const details = checklist.items[item.id]?.details?.trim();
+    return `- ${groupTitle}: ${item.label}${details ? `\n  Details provided: ${details}` : ""}`;
+  });
   return `${KICKOFF_FOLLOWUP_TASK_MARKER}\n${intro}\n\nItems to confirm:\n${lines.join("\n")}`;
 }
 

@@ -101,6 +101,7 @@ const absenceTypeSchema = z.enum(["full_day", "partial_day", "work_from_home"]);
 const kickoffChecklistItemSchema = z.object({
   status: z.enum(["pending", "complete", "waived"]),
   reason: z.string().max(1000).optional(),
+  details: z.string().max(1000).optional(),
 }).strict();
 const kickoffChecklistRecordSchema = z.object({
   version: z.literal(1),

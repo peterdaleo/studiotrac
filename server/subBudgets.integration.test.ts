@@ -130,6 +130,10 @@ describe.skipIf(!enabled)("sub-budgets — isolated database integration", () =>
   it("persists a new-project kickoff checklist and creates its PM follow-up task", async () => {
     const checklist = createDefaultKickoffChecklist();
     checklist.items["addition.existing_documents"] = { status: "complete", reason: "" };
+    checklist.items["universal.site_access"] = {
+      status: "pending",
+      details: "Site access is coordinated through the building manager.",
+    };
     const project = await db.createProject({
       name: `Kickoff checklist persistence ${Date.now()}`,
       projectType: "addition",
@@ -148,6 +152,9 @@ describe.skipIf(!enabled)("sub-budgets — isolated database integration", () =>
     });
     expect(followupTasks[0].description).toContain(KICKOFF_FOLLOWUP_TASK_MARKER);
     expect(followupTasks[0].description).toContain("Addition Readiness");
+    expect(followupTasks[0].description).toContain(
+      "Details provided: Site access is coordinated through the building manager."
+    );
   });
 
   it("keeps fixed-fee additions, legacy proposal states, cost attribution and history intact", async () => {

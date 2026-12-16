@@ -6,6 +6,7 @@ import {
   getPendingKickoffItems,
   hasWaivedItemsWithoutReason,
   KICKOFF_PROJECT_TYPES,
+  normalizeKickoffChecklist,
   PROJECT_TYPE_KICKOFF_GROUPS,
   UNIVERSAL_KICKOFF_GROUPS,
 } from "../shared/kickoffChecklist";
@@ -50,6 +51,18 @@ describe("StudioTrac kickoff checklist", () => {
     );
     expect(buildKickoffFollowupDescription(checklist, null)).toContain(
       pending[0].item.label
+    );
+  });
+
+  it("preserves inline details and carries them into the PM follow-up task", () => {
+    const checklist = createDefaultKickoffChecklist();
+    const item = UNIVERSAL_KICKOFF_GROUPS[0].items[0];
+    const details = "Project sponsor is the facilities director; approvals meet monthly.";
+    checklist.items[item.id] = { status: "pending", details };
+
+    expect(normalizeKickoffChecklist(checklist).items[item.id]?.details).toBe(details);
+    expect(buildKickoffFollowupDescription(checklist, null)).toContain(
+      `Details provided: ${details}`
     );
   });
 

@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -154,7 +155,7 @@ export function KickoffChecklist({
 
   const updateItem = (
     itemId: string,
-    patch: { status?: KickoffItemStatus; reason?: string }
+    patch: { status?: KickoffItemStatus; reason?: string; details?: string }
   ) => {
     const next = {
       ...checklist,
@@ -472,6 +473,39 @@ export function KickoffChecklist({
                             </Badge>
                           )}
                         </div>
+                        {canEdit ? (
+                          <div className="space-y-1">
+                            <Label
+                              htmlFor={`kickoff-details-${checklistId}-${item.id}`}
+                              className="text-[11px] text-muted-foreground"
+                            >
+                              Relevant information (optional)
+                            </Label>
+                            <Textarea
+                              id={`kickoff-details-${checklistId}-${item.id}`}
+                              aria-label={`Relevant information for ${item.label}`}
+                              value={state.details ?? ""}
+                              maxLength={1000}
+                              rows={2}
+                              onChange={event =>
+                                updateItem(item.id, {
+                                  details: event.target.value,
+                                })
+                              }
+                              placeholder="Add relevant information for this item..."
+                              className="min-h-[60px] text-xs"
+                            />
+                          </div>
+                        ) : state.details?.trim() ? (
+                          <div className="space-y-1">
+                            <p className="text-[11px] text-muted-foreground">
+                              Relevant information
+                            </p>
+                            <p className="whitespace-pre-wrap rounded-md bg-muted/30 px-3 py-2 text-xs">
+                              {state.details}
+                            </p>
+                          </div>
+                        ) : null}
                         {state.status === "waived" && (
                           <div className="space-y-1 sm:ml-auto sm:max-w-[360px]">
                             {canEdit ? (
