@@ -26,6 +26,12 @@ import { assertTenantEntity, assertTenantReference, filterTenantRows, listOrgani
 import { canPmSelfAssignUnassignedTask } from "./taskAssignmentAuthorization";
 import { getLocalUploadUrl } from "./_core/protectedUploadRoute";
 import { validateCoordinationAttachmentUpload } from "./coordinationAttachmentValidation";
+import {
+  KICKOFF_PROJECT_TYPES,
+  getKickoffChecklistGroups,
+  PROJECT_TYPE_KICKOFF_GROUPS,
+  UNIVERSAL_KICKOFF_GROUPS,
+} from "@shared/kickoffChecklist";
 // Resend and Twilio are lazy-loaded on first use to avoid OOM on Railway startup.
 // The 20MB Twilio package loaded statically was causing the container to crash within ~14s.
 let _resend: import("resend").Resend | null = null;
@@ -91,6 +97,21 @@ function requireProspectOrganization(organizationId: number | null) {
 }
 
 const absenceTypeSchema = z.enum(["full_day", "partial_day", "work_from_home"]);
+
+const kickoffChecklistItemSchema = z.object({
+  status: z.enum(["pending", "complete", "waived"]),
+  reason: z.string().max(1000).optional(),
+}).strict();
+const kickoffChecklistRecordSchema = z.object({
+  version: z.literal(1),
+  skipped: z.boolean(),
+  items: z.record(z.string(), kickoffChecklistItemSchema),
+}).strict();
+const kickoffItemIds = new Set([
+  ...UNIVERSAL_KICKOFF_GROUPS.flatMap(group => group.items.map(item => item.id)),
+  ...Object.values(PROJECT_TYPE_KICKOFF_GROUPS).flatMap(group => group.items.map(item => item.id)),
+]);
+const projectTypeSchema = z.enum(KICKOFF_PROJECT_TYPES);
 
 const teamAbsenceSchema = z.object({
   teamMemberId: z.number(),
@@ -542,6 +563,29 @@ export const appRouter = router({
       await assertTenantEntity("project", input.id, ctx.organizationId);
       return db.getProject(input.id);
     }),
+    saveKickoffChecklist: adminOrPmProcedure.input(z.object({
+      projectId: z.number().int().positive(),
+      projectType: projectTypeSchema.nullable(),
+      checklist: kickoffChecklistRecordSchema,
+    }).superRefine((input, ctx) => {
+      const activeItems = getKickoffChecklistGroups(input.projectType).flatMap(group => group.items);
+      for (const item of activeItems) {
+        if (!input.checklist.items[item.id]) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["checklist", "items", item.id], message: "Every visible checklist item must have a state" });
+        }
+      }
+      for (const [itemId, itemState] of Object.entries(input.checklist.items)) {
+        if (!kickoffItemIds.has(itemId)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["checklist", "items", itemId], message: "Unknown kickoff checklist item" });
+        }
+        if (!input.checklist.skipped && itemState.status === "waived" && !itemState.reason?.trim()) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["checklist", "items", itemId, "reason"], message: "Add a reason when marking an item Waived / N/A" });
+        }
+      }
+    })).mutation(async ({ input, ctx }) => {
+      await assertTenantEntity("project", input.projectId, ctx.organizationId);
+      return db.saveProjectKickoffChecklist(input.projectId, input.projectType, input.checklist, ctx.organizationId);
+    }),
     financialSummary: adminOrPmProcedure.input(z.object({ id: z.number() })).query(async ({ input, ctx }) => {
       await db.assertProjectInOrganization(input.id, ctx.organizationId);
       const project = await db.getProject(input.id);
@@ -573,6 +617,7 @@ export const appRouter = router({
       clientName: z.string().optional(),
       address: z.string().optional(),
       projectManagerId: z.number().optional().nullable(),
+      projectType: projectTypeSchema.optional().nullable(),
       status: z.enum(["on_track", "on_hold", "delayed", "completed"]).optional(),
       phase: z.enum(["pre_design", "schematic_design", "design_development", "construction_documents", "bidding_negotiation", "construction_administration", "post_occupancy"]).optional(),
       completionPercentage: z.number().min(0).max(100).optional(),

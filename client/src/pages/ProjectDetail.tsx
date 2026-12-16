@@ -2,6 +2,7 @@ import React, { useState, useMemo } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { BudgetBar } from "@/components/BudgetBar";
 import { ProjectSubBudgets } from "@/components/ProjectSubBudgets";
+import { KickoffChecklist } from "@/components/KickoffChecklist";
 import { useEffectiveAdmin, useEffectiveRole } from "@/contexts/StaffPreviewContext";
 import { useSubscription } from "@/hooks/useSubscription";
 import { trpc } from "@/lib/trpc";
@@ -1274,6 +1275,14 @@ export default function ProjectDetail() {
               </div>
             </CardContent>
           </Card>
+
+          <KickoffChecklist
+            projectId={projectId}
+            projectType={project.projectType ?? null}
+            checklistValue={project.kickoffChecklist ?? null}
+            driveFolderUrl={project.driveFolderUrl}
+            canEdit={canViewProjectFinancials}
+          />
 
           {/* Tasks */}
           <Card className="border-0 shadow-sm">

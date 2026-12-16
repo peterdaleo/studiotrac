@@ -61,6 +61,7 @@ import {
 } from "@shared/constants";
 import { toast } from "sonner";
 import { daysUntilUTC } from "@/lib/utils";
+import { KICKOFF_PROJECT_TYPE_LABELS, KICKOFF_PROJECT_TYPES, type KickoffProjectType } from "@shared/kickoffChecklist";
 
 const statusColorMap: Record<string, string> = {
   on_track: "bg-emerald-500/10 text-emerald-700 border-emerald-200",
@@ -107,6 +108,7 @@ export default function Projects() {
   const [sortBy, setSortBy] = useState<"default" | "alpha" | "deadline">("default");
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [newProjectBillingType, setNewProjectBillingType] = useState<"fixed_fee" | "hourly">("fixed_fee");
+  const [newProjectType, setNewProjectType] = useState<KickoffProjectType | "">("");
 
   const { user } = useAuth();
   const isAdmin = useEffectiveAdmin(user?.role);
@@ -136,6 +138,7 @@ export default function Projects() {
       utils.dashboard.stats.invalidate();
       setDialogOpen(false);
       setNewProjectBillingType("fixed_fee");
+      setNewProjectType("");
       toast.success("Project created successfully");
     },
     onError: (err) => {
@@ -215,6 +218,7 @@ export default function Projects() {
       address: (fd.get("address") as string) || undefined,
       projectManagerId: fd.get("projectManagerId") ? Number(fd.get("projectManagerId")) : undefined,
       phase: (fd.get("phase") as any) || "pre_design",
+      projectType: newProjectType || undefined,
       description: (fd.get("description") as string) || undefined,
       deadline: fd.get("deadline") ? new Date(fd.get("deadline") as string) : undefined,
       billingType,
@@ -415,7 +419,7 @@ export default function Projects() {
             {projects?.length ?? 0} projects in your studio
           </p>
         </div>
-        <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) setNewProjectBillingType("fixed_fee"); }}>
+        <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) { setNewProjectBillingType("fixed_fee"); setNewProjectType(""); } }}>
           <DialogTrigger asChild>
             <Button disabled={atProjectLimit} title={atProjectLimit ? `Your plan allows up to ${maxProjects} active projects` : undefined}>
               <Plus className="h-4 w-4 mr-2" /> New Project
@@ -429,6 +433,20 @@ export default function Projects() {
               <div className="space-y-2">
                 <Label htmlFor="name">Project Name</Label>
                 <Input id="name" name="name" placeholder="e.g., Riverside Cultural Center" required />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="projectType">Project type</Label>
+                <select
+                  id="projectType"
+                  value={newProjectType || "unselected"}
+                  onChange={(e) => setNewProjectType(e.target.value === "unselected" ? "" : (e.target.value as KickoffProjectType))}
+                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <option value="unselected">Select a project type</option>
+                  {KICKOFF_PROJECT_TYPES.map((type) => (
+                    <option key={type} value={type}>{KICKOFF_PROJECT_TYPE_LABELS[type]}</option>
+                  ))}
+                </select>
               </div>
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">

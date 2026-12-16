@@ -1,0 +1,100 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  createDefaultKickoffChecklist,
+  UNIVERSAL_KICKOFF_GROUPS,
+} from "../shared/kickoffChecklist";
+import { appRouter } from "./routers";
+import * as db from "./db";
+import * as tenantAuthorization from "./tenantAuthorization";
+
+function caller(role: "admin" | "pm" | "user", id = 11) {
+  return appRouter.createCaller({
+    req: {} as any,
+    res: {} as any,
+    user: { id, role, organizationId: 42, isSuperAdmin: false } as any,
+    organizationId: 42,
+  });
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("project kickoff checklist route", () => {
+  it("allows a PM to save a valid checklist and scopes the save to the project workspace", async () => {
+    vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue({
+      id: 7,
+      organizationId: 42,
+    } as any);
+    const save = vi
+      .spyOn(db, "saveProjectKickoffChecklist")
+      .mockResolvedValue({ success: true, followUpTaskId: 22 } as any);
+    const checklist = createDefaultKickoffChecklist();
+
+    await expect(
+      caller("pm").projects.saveKickoffChecklist({
+        projectId: 7,
+        projectType: "new_building",
+        checklist,
+      })
+    ).resolves.toEqual({ success: true, followUpTaskId: 22 });
+    expect(save).toHaveBeenCalledWith(7, "new_building", checklist, 42);
+  });
+
+  it("denies ordinary staff before invoking checklist persistence", async () => {
+    const save = vi.spyOn(db, "saveProjectKickoffChecklist");
+    await expect(
+      caller("user").projects.saveKickoffChecklist({
+        projectId: 7,
+        projectType: null,
+        checklist: createDefaultKickoffChecklist(),
+      })
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("requires a reason for a waived item before saving a non-skipped checklist", async () => {
+    vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue({
+      id: 7,
+      organizationId: 42,
+    } as any);
+    const save = vi.spyOn(db, "saveProjectKickoffChecklist");
+    const checklist = createDefaultKickoffChecklist();
+    checklist.items[UNIVERSAL_KICKOFF_GROUPS[0].items[0].id] = {
+      status: "waived",
+      reason: " ",
+    };
+
+    await expect(
+      caller("admin").projects.saveKickoffChecklist({
+        projectId: 7,
+        projectType: "addition",
+        checklist,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("accepts skipping the entire checklist without per-item waiver reasons and still saves PM follow-up state", async () => {
+    vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue({
+      id: 7,
+      organizationId: 42,
+    } as any);
+    const save = vi
+      .spyOn(db, "saveProjectKickoffChecklist")
+      .mockResolvedValue({ success: true, followUpTaskId: 23 } as any);
+    const checklist = createDefaultKickoffChecklist();
+    checklist.skipped = true;
+    checklist.items[UNIVERSAL_KICKOFF_GROUPS[0].items[0].id] = {
+      status: "waived",
+      reason: "",
+    };
+
+    await expect(
+      caller("pm").projects.saveKickoffChecklist({
+        projectId: 7,
+        projectType: "retrofit_ti",
+        checklist,
+      })
+    ).resolves.toEqual({ success: true, followUpTaskId: 23 });
+    expect(save).toHaveBeenCalledWith(7, "retrofit_ti", checklist, 42);
+  });
+});

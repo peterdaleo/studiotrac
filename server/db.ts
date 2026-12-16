@@ -31,6 +31,14 @@ import {
   projectBillingPhases, projectSubBudgets, InsertProjectSubBudget,
 } from "../drizzle/schema";
 import { getSubBudgetCapContribution, type ProjectSubBudgetSummary, type SubBudgetItem, type SubBudgetOption } from "../shared/subBudgets";
+import {
+  buildKickoffFollowupDescription,
+  createDefaultKickoffChecklist,
+  KICKOFF_FOLLOWUP_TASK_MARKER,
+  KICKOFF_FOLLOWUP_TASK_TITLE,
+  type KickoffChecklistRecord,
+  type KickoffProjectType,
+} from "../shared/kickoffChecklist";
 import { getLocalUploadKey, getLocalUploadUrl } from "./_core/protectedUploadRoute";
 import { TASK_ASSIGNMENT_NOTIFICATION_TITLE } from "../shared/taskNotifications";
 import { getClientCoordinationPath } from "../shared/clientPortalCoordination";
@@ -755,9 +763,11 @@ export async function createProject(data: InsertProject, orgId?: number | null) 
     notToExceedCents: data.notToExceedCents,
     revenueTargetCents: data.revenueTargetCents,
   });
+  const checklist = createDefaultKickoffChecklist();
   const values = {
     ...data,
     ...terms,
+    kickoffChecklist: checklist,
     ...(orgId ? { organizationId: orgId } : {}),
   };
 
@@ -774,6 +784,21 @@ export async function createProject(data: InsertProject, orgId?: number | null) 
         teamMemberId: data.projectManagerId,
         role: "pm",
       });
+    }
+    const description = buildKickoffFollowupDescription(checklist, data.projectType);
+    if (description) {
+      const taskResult = await tx.insert(tasks).values({
+        organizationId: orgId,
+        projectId,
+        assigneeId: data.projectManagerId ?? null,
+        title: KICKOFF_FOLLOWUP_TASK_TITLE,
+        description,
+        status: "todo",
+        priority: 5,
+        sortOrder: 0,
+        startDate: new Date(),
+      });
+      await createTaskAssignmentNotification(tx, { id: taskResult[0].insertId, title: KICKOFF_FOLLOWUP_TASK_TITLE, projectId }, data.projectManagerId, orgId);
     }
     try {
       await seedInitialBillingPhase(
@@ -835,10 +860,118 @@ export async function updateProject(id: number, data: ProjectUpdateInput) {
           eq(projectTeamMembers.role, "pm"),
         ))
         .limit(1);
-      if (existingPm.length === 0) {
-        await tx.insert(projectTeamMembers).values({ projectId: id, teamMemberId: data.projectManagerId, role: "pm" });
-      }
+      if (existingPm.length > 0) await tx.delete(projectTeamMembers).where(eq(projectTeamMembers.id, existingPm[0].id));
+      // The newest PM assignment is primary in project details. Reinsert an
+      // existing selection so explicit manager changes follow that same rule.
+      await tx.insert(projectTeamMembers).values({ projectId: id, teamMemberId: data.projectManagerId, role: "pm" });
     }
+    if (data.projectManagerId !== undefined) await updateKickoffTaskAssignee(tx, id);
+  });
+}
+
+async function getEffectiveProjectManagerId(tx: any, projectId: number, fallback: number | null) {
+  const [assignment] = await tx.select({ teamMemberId: projectTeamMembers.teamMemberId })
+    .from(projectTeamMembers)
+    .where(and(eq(projectTeamMembers.projectId, projectId), eq(projectTeamMembers.role, "pm")))
+    .orderBy(desc(projectTeamMembers.createdAt), desc(projectTeamMembers.id))
+    .limit(1);
+  return assignment?.teamMemberId ?? fallback;
+}
+
+async function updateKickoffTaskAssignee(tx: any, projectId: number) {
+  const [project] = await tx.select({ organizationId: projects.organizationId, projectManagerId: projects.projectManagerId }).from(projects)
+    .where(eq(projects.id, projectId)).limit(1);
+  if (project?.organizationId == null) return;
+  const assigneeId = await getEffectiveProjectManagerId(tx, projectId, project.projectManagerId);
+  const generatedTasks: (typeof tasks.$inferSelect)[] = await tx.select().from(tasks)
+    .where(and(eq(tasks.projectId, projectId), eq(tasks.organizationId, project.organizationId)))
+    .for("update");
+  for (const task of generatedTasks) {
+    if (task.status === "done" || !task.description?.startsWith(KICKOFF_FOLLOWUP_TASK_MARKER) || task.assigneeId === assigneeId) continue;
+    await tx.update(tasks).set({ assigneeId })
+      .where(and(eq(tasks.id, task.id), eq(tasks.organizationId, project.organizationId)));
+    await createTaskAssignmentNotification(tx, { id: task.id, title: task.title, projectId }, assigneeId, project.organizationId);
+  }
+}
+
+export async function saveProjectKickoffChecklist(
+  projectId: number,
+  projectType: KickoffProjectType | null,
+  checklist: KickoffChecklistRecord,
+  orgId: number | null | undefined,
+) {
+  requireOrganizationId(orgId);
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  return db.transaction(async (tx) => {
+    const [project] = await tx.select({ id: projects.id, projectManagerId: projects.projectManagerId })
+      .from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.organizationId, orgId)))
+      .limit(1)
+      .for("update");
+    if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
+    const projectManagerId = await getEffectiveProjectManagerId(tx, projectId, project.projectManagerId);
+
+    await tx.update(projects)
+      .set({ projectType, kickoffChecklist: checklist })
+      .where(and(eq(projects.id, projectId), eq(projects.organizationId, orgId)));
+
+    const description = buildKickoffFollowupDescription(checklist, projectType);
+    const projectTasks = await tx.select().from(tasks)
+      .where(and(eq(tasks.projectId, projectId), eq(tasks.organizationId, orgId)))
+      .for("update");
+    const generatedTasks = projectTasks.filter(task =>
+      task.description?.startsWith(KICKOFF_FOLLOWUP_TASK_MARKER),
+    );
+    const activeGeneratedTasks = generatedTasks.filter(task => task.status !== "done");
+
+    if (!description) {
+      for (const task of activeGeneratedTasks) {
+        await tx.update(tasks).set({ status: "done", completedAt: new Date() })
+          .where(and(eq(tasks.id, task.id), eq(tasks.organizationId, orgId)));
+      }
+      return { success: true, followUpTaskId: null };
+    }
+
+    const [activeTask, ...duplicateActiveTasks] = activeGeneratedTasks;
+    if (activeTask) {
+      await tx.update(tasks).set({ description, assigneeId: projectManagerId })
+        .where(and(eq(tasks.id, activeTask.id), eq(tasks.organizationId, orgId)));
+      if (activeTask.assigneeId !== projectManagerId && projectManagerId != null) {
+        await createTaskAssignmentNotification(
+          tx,
+          { id: activeTask.id, title: activeTask.title, projectId },
+          projectManagerId,
+          orgId,
+        );
+      }
+      for (const duplicate of duplicateActiveTasks) {
+        await tx.update(tasks).set({ status: "done", completedAt: new Date() })
+          .where(and(eq(tasks.id, duplicate.id), eq(tasks.organizationId, orgId)));
+      }
+      return { success: true, followUpTaskId: activeTask.id };
+    }
+
+    const result = await tx.insert(tasks).values({
+      organizationId: orgId,
+      projectId,
+      assigneeId: projectManagerId,
+      title: KICKOFF_FOLLOWUP_TASK_TITLE,
+      description,
+      status: "todo",
+      priority: 5,
+      sortOrder: 0,
+      startDate: new Date(),
+    });
+    const followUpTaskId = result[0].insertId;
+    await createTaskAssignmentNotification(
+      tx,
+      { id: followUpTaskId, title: KICKOFF_FOLLOWUP_TASK_TITLE, projectId },
+      projectManagerId,
+      orgId,
+    );
+    return { success: true, followUpTaskId };
   });
 }
 
@@ -3511,6 +3644,9 @@ export async function addProjectTeamMember(data: { projectId: number; teamMember
   if (!db) throw new Error("Database not available");
 
   return db.transaction(async (tx) => {
+    const [project] = await tx.select({ id: projects.id }).from(projects)
+      .where(eq(projects.id, data.projectId)).limit(1).for("update");
+    if (!project) throw new TRPCError({ code: "NOT_FOUND", message: "Project not found" });
     const existing = await tx.select().from(projectTeamMembers).where(
       and(
         eq(projectTeamMembers.projectId, data.projectId),
@@ -3519,7 +3655,10 @@ export async function addProjectTeamMember(data: { projectId: number; teamMember
       )
     ).limit(1);
 
-    const id = existing.length > 0
+    if (existing.length > 0 && data.role === "pm") {
+      await tx.delete(projectTeamMembers).where(eq(projectTeamMembers.id, existing[0].id));
+    }
+    const id = existing.length > 0 && data.role !== "pm"
       ? existing[0].id
       : (await tx.insert(projectTeamMembers).values(data))[0].insertId;
 
@@ -3529,6 +3668,7 @@ export async function addProjectTeamMember(data: { projectId: number; teamMember
       await tx.update(projects)
         .set({ projectManagerId: data.teamMemberId })
         .where(eq(projects.id, data.projectId));
+      await updateKickoffTaskAssignee(tx, data.projectId);
     }
 
     return { id };
@@ -3540,33 +3680,28 @@ export async function removeProjectTeamMember(id: number) {
   if (!db) throw new Error("Database not available");
 
   return db.transaction(async (tx) => {
-    const assignment = await tx.select().from(projectTeamMembers)
+    const [initialAssignment] = await tx.select().from(projectTeamMembers)
       .where(eq(projectTeamMembers.id, id))
       .limit(1);
-    if (assignment.length === 0) return;
+    if (!initialAssignment) return;
+    const [project] = await tx.select({ projectManagerId: projects.projectManagerId })
+      .from(projects)
+      .where(eq(projects.id, initialAssignment.projectId))
+      .limit(1)
+      .for("update");
+    const [assignment] = await tx.select().from(projectTeamMembers)
+      .where(eq(projectTeamMembers.id, id))
+      .limit(1)
+      .for("update");
+    if (!assignment) return;
 
     await tx.delete(projectTeamMembers).where(eq(projectTeamMembers.id, id));
 
-    // Only replace the card-level PM if this entry was the current primary PM.
-    // Removing a second PM assignment must not change the displayed manager.
-    if (assignment[0].role === "pm") {
-      const project = await tx.select({ projectManagerId: projects.projectManagerId })
-        .from(projects)
-        .where(eq(projects.id, assignment[0].projectId))
-        .limit(1);
-      if (project[0]?.projectManagerId === assignment[0].teamMemberId) {
-        const nextPm = await tx.select({ teamMemberId: projectTeamMembers.teamMemberId })
-          .from(projectTeamMembers)
-          .where(and(
-            eq(projectTeamMembers.projectId, assignment[0].projectId),
-            eq(projectTeamMembers.role, "pm"),
-          ))
-          .orderBy(desc(projectTeamMembers.createdAt))
-          .limit(1);
-        await tx.update(projects)
-          .set({ projectManagerId: nextPm[0]?.teamMemberId ?? null })
-          .where(eq(projects.id, assignment[0].projectId));
-      }
+    if (assignment.role === "pm" && project) {
+      const fallback = project.projectManagerId === assignment.teamMemberId ? null : project.projectManagerId;
+      const nextPm = await getEffectiveProjectManagerId(tx, assignment.projectId, fallback);
+      await tx.update(projects).set({ projectManagerId: nextPm }).where(eq(projects.id, assignment.projectId));
+      await updateKickoffTaskAssignee(tx, assignment.projectId);
     }
   });
 }

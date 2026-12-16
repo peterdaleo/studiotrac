@@ -1,4 +1,5 @@
 import { date, int, index, mysqlEnum, mysqlTable, text, mediumtext, timestamp, varchar, boolean, json } from "drizzle-orm/mysql-core";
+import type { KickoffChecklistRecord } from "../shared/kickoffChecklist";
 // ── Organizations ─────────────────────────────────────────────────
 export const organizations = mysqlTable("organizations", {
   id: int("id").autoincrement().primaryKey(),
@@ -104,6 +105,8 @@ export const projects = mysqlTable("projects", {
   revenueTargetCents: int("revenueTargetCents").default(0).notNull(),
   driveFolderUrl: varchar("driveFolderUrl", { length: 2048 }),
   clientPortalFolderVisible: boolean("clientPortalFolderVisible").default(false).notNull(),
+  projectType: mysqlEnum("projectType", ["new_building", "addition", "retrofit_ti"]),
+  kickoffChecklist: json("kickoffChecklist").$type<KickoffChecklistRecord | null>(),
   deletionRequestedAt: timestamp("deletionRequestedAt"),
   deletionRequestedById: int("deletionRequestedById"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
