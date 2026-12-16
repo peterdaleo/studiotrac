@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronRight,
   ClipboardCheck,
   RotateCcw,
   SkipForward,
@@ -51,11 +52,16 @@ import {
 } from "@shared/kickoffChecklist";
 
 type Props = {
-  projectId: number;
+  projectId?: number;
   projectType: KickoffProjectType | null;
   checklistValue: KickoffChecklistRecord | null;
   driveFolderUrl?: string | null;
   canEdit: boolean;
+  mode?: "existing" | "create";
+  onDraftChange?: (
+    projectType: KickoffProjectType | null,
+    checklist: KickoffChecklistRecord
+  ) => void;
 };
 
 const STATUS_LABELS: Record<KickoffItemStatus, string> = {
@@ -70,7 +76,11 @@ export function KickoffChecklist({
   checklistValue,
   driveFolderUrl,
   canEdit,
+  mode = "existing",
+  onDraftChange,
 }: Props) {
+  const isCreationFlow = mode === "create";
+  const checklistId = projectId ?? "new-project";
   const utils = trpc.useUtils();
   const [selectedProjectType, setSelectedProjectType] = useState<
     KickoffProjectType | ""
@@ -78,6 +88,7 @@ export function KickoffChecklist({
   const [checklist, setChecklist] = useState<KickoffChecklistRecord>(() =>
     normalizeKickoffChecklist(checklistValue)
   );
+  const [expanded, setExpanded] = useState(isCreationFlow);
   const [skipDialogOpen, setSkipDialogOpen] = useState(false);
   const groups = useMemo(
     () => getKickoffChecklistGroups(selectedProjectType || null),
@@ -98,8 +109,10 @@ export function KickoffChecklist({
   ).length;
   const saveChecklist = trpc.projects.saveKickoffChecklist.useMutation({
     onSuccess: result => {
-      utils.projects.get.invalidate({ id: projectId });
-      utils.tasks.list.invalidate({ projectId });
+      if (projectId != null) {
+        utils.projects.get.invalidate({ id: projectId });
+        utils.tasks.list.invalidate({ projectId });
+      }
       toast.success(
         result.followUpTaskId
           ? "Checklist saved; PM follow-up task updated"
@@ -116,7 +129,12 @@ export function KickoffChecklist({
     setChecklist(normalizeKickoffChecklist(checklistValue));
   }, [projectId, projectType, checklistValue]);
 
+  useEffect(() => {
+    setExpanded(isCreationFlow);
+  }, [projectId, isCreationFlow]);
+
   const persist = (nextChecklist: KickoffChecklistRecord, onSuccess?: () => void) => {
+    if (projectId == null) return;
     saveChecklist.mutate({
       projectId,
       projectType: selectedProjectType || null,
@@ -138,22 +156,30 @@ export function KickoffChecklist({
     itemId: string,
     patch: { status?: KickoffItemStatus; reason?: string }
   ) => {
-    setChecklist(current => ({
-      ...current,
+    const next = {
+      ...checklist,
       skipped: false,
       items: {
-        ...current.items,
+        ...checklist.items,
         [itemId]: {
-          ...current.items[itemId],
+          ...checklist.items[itemId],
           ...patch,
           ...(patch.status && patch.status !== "waived" ? { reason: "" } : {}),
         },
       },
-    }));
+    };
+    setChecklist(next);
+    onDraftChange?.(selectedProjectType || null, next);
   };
 
   const skipChecklist = () => {
     const skipped = { ...checklist, skipped: true };
+    if (isCreationFlow) {
+      setChecklist(skipped);
+      onDraftChange?.(selectedProjectType || null, skipped);
+      setSkipDialogOpen(false);
+      return;
+    }
     persist(skipped, () => setChecklist(skipped));
   };
 
@@ -163,15 +189,55 @@ export function KickoffChecklist({
       item.status === "waived" && !item.reason?.trim() ? { status: "pending" as const, reason: "" } : item,
     ]));
     const resumed = { ...checklist, skipped: false, items };
+    if (isCreationFlow) {
+      setChecklist(resumed);
+      onDraftChange?.(selectedProjectType || null, resumed);
+      return;
+    }
     persist(resumed, () => setChecklist(resumed));
   };
 
   const changeProjectType = (value: string) => {
-    setSelectedProjectType(
-      value === "unselected" ? "" : (value as KickoffProjectType)
-    );
-    setChecklist(current => ({ ...current, skipped: false }));
+    const nextProjectType =
+      value === "unselected" ? "" : (value as KickoffProjectType);
+    setSelectedProjectType(nextProjectType);
+    const next = { ...checklist, skipped: false };
+    setChecklist(next);
+    onDraftChange?.(nextProjectType || null, next);
   };
+
+  if (!isCreationFlow && !expanded) {
+    return (
+      <Card className="border-0 py-0 shadow-sm">
+        <CardHeader className="p-0">
+          <button
+            type="button"
+            className="flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-4 py-3 text-left hover:bg-muted/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-expanded="false"
+            aria-controls={`kickoff-checklist-content-${checklistId}`}
+            onClick={() => setExpanded(true)}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <ClipboardCheck className="h-4 w-4 shrink-0 text-primary" />
+              <span className="shrink-0 text-sm font-semibold">
+                Kickoff readiness
+              </span>
+              <span className="truncate text-xs text-muted-foreground">
+                {selectedProjectType
+                  ? KICKOFF_PROJECT_TYPE_LABELS[selectedProjectType]
+                  : "Project type not selected"}
+                {" · "}
+                {checklist.skipped
+                  ? "Checklist skipped"
+                  : `${completedCount}/${visibleItems.length} complete · ${pendingItems.length} to confirm`}
+              </span>
+            </span>
+            <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+          </button>
+        </CardHeader>
+      </Card>
+    );
+  }
 
   return (
     <Card className="border-0 shadow-sm">
@@ -188,6 +254,18 @@ export function KickoffChecklist({
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {!isCreationFlow && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded="true"
+                aria-controls={`kickoff-checklist-content-${checklistId}`}
+                onClick={() => setExpanded(false)}
+              >
+                Collapse
+              </Button>
+            )}
             {!checklist.skipped && (
               <AlertDialog
                 open={skipDialogOpen}
@@ -229,7 +307,7 @@ export function KickoffChecklist({
                 </AlertDialogContent>
               </AlertDialog>
             )}
-            {!checklist.skipped && (
+            {!isCreationFlow && !checklist.skipped && (
               <Button
                 type="button"
                 size="sm"
@@ -242,11 +320,14 @@ export function KickoffChecklist({
           </div>
         </div>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent
+        id={`kickoff-checklist-content-${checklistId}`}
+        className="space-y-4"
+      >
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border bg-muted/20 px-3 py-2.5">
           <div className="space-y-1">
             <Label
-              htmlFor={`kickoff-project-type-${projectId}`}
+              htmlFor={`kickoff-project-type-${checklistId}`}
               className="text-xs font-medium"
             >
               Project type
@@ -257,7 +338,7 @@ export function KickoffChecklist({
                 onValueChange={changeProjectType}
               >
                 <SelectTrigger
-                  id={`kickoff-project-type-${projectId}`}
+                  id={`kickoff-project-type-${checklistId}`}
                   className="h-8 w-full sm:w-[280px] text-sm"
                 >
                   <SelectValue placeholder="Select a project type" />
@@ -316,8 +397,9 @@ export function KickoffChecklist({
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-amber-800">
                   Proceeding without it may mean essential information is
-                  missed. Any unconfirmed items are available in the project’s
-                  PM follow-up task.
+                  missed. {isCreationFlow
+                    ? "Any unconfirmed items will appear in a PM follow-up task when the project is created."
+                    : "Any unconfirmed items are available in the project’s PM follow-up task."}
                 </p>
               </div>
             </div>
@@ -395,13 +477,13 @@ export function KickoffChecklist({
                             {canEdit ? (
                               <>
                                 <Label
-                                  htmlFor={`kickoff-reason-${projectId}-${item.id}`}
+                                  htmlFor={`kickoff-reason-${checklistId}-${item.id}`}
                                   className="text-[11px] text-muted-foreground"
                                 >
                                   Reason required
                                 </Label>
                                 <Input
-                                  id={`kickoff-reason-${projectId}-${item.id}`}
+                                  id={`kickoff-reason-${checklistId}-${item.id}`}
                                   value={state.reason ?? ""}
                                   maxLength={1000}
                                   onChange={event =>
@@ -445,7 +527,7 @@ export function KickoffChecklist({
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <ClipboardCheck className="h-3.5 w-3.5" />
                 {pendingItems.length > 0
-                  ? `${pendingItems.length} item${pendingItems.length === 1 ? "" : "s"} will appear in a PM follow-up task when saved.`
+                  ? `${pendingItems.length} item${pendingItems.length === 1 ? "" : "s"} will appear in a PM follow-up task ${isCreationFlow ? "when the project is created" : "when saved"}.`
                   : "No unconfirmed items need a follow-up task."}
               </div>
             </div>

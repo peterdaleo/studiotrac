@@ -12,7 +12,13 @@ import {
   projectBillingPhases,
   timeEntries,
   consultantContracts,
+  tasks,
 } from "../drizzle/schema";
+import {
+  createDefaultKickoffChecklist,
+  KICKOFF_FOLLOWUP_TASK_MARKER,
+  KICKOFF_FOLLOWUP_TASK_TITLE,
+} from "../shared/kickoffChecklist";
 
 // Explicit opt-in; never point this suite at a shared or production database.
 const enabled = process.env.SUB_BUDGET_INTEGRATION === "1";
@@ -109,6 +115,7 @@ describe.skipIf(!enabled)("sub-budgets — isolated database integration", () =>
   afterAll(async () => {
     if (!conn || !orgId) return;
     for (const id of createdProjects) {
+      await conn.delete(tasks).where(eq(tasks.projectId, id));
       await conn.delete(timeEntries).where(eq(timeEntries.projectId, id));
       await conn.delete(consultantContracts).where(eq(consultantContracts.projectId, id));
       await conn.delete(projectSubBudgets).where(eq(projectSubBudgets.projectId, id));
@@ -118,6 +125,29 @@ describe.skipIf(!enabled)("sub-budgets — isolated database integration", () =>
     await conn.delete(teamMembers).where(eq(teamMembers.organizationId, orgId));
     for (const id of createdUserIds) await conn.delete(users).where(eq(users.id, id));
     await conn.delete(organizations).where(eq(organizations.id, orgId));
+  });
+
+  it("persists a new-project kickoff checklist and creates its PM follow-up task", async () => {
+    const checklist = createDefaultKickoffChecklist();
+    checklist.items["addition.existing_documents"] = { status: "complete", reason: "" };
+    const project = await db.createProject({
+      name: `Kickoff checklist persistence ${Date.now()}`,
+      projectType: "addition",
+      kickoffChecklist: checklist,
+      billingType: "fixed_fee",
+      contractedFee: 0,
+    } as any, orgId);
+    createdProjects.push(project.id);
+
+    expect((await db.getProject(project.id))?.kickoffChecklist).toEqual(checklist);
+    const followupTasks = await conn.select().from(tasks).where(eq(tasks.projectId, project.id));
+    expect(followupTasks).toHaveLength(1);
+    expect(followupTasks[0]).toMatchObject({
+      title: KICKOFF_FOLLOWUP_TASK_TITLE,
+      status: "todo",
+    });
+    expect(followupTasks[0].description).toContain(KICKOFF_FOLLOWUP_TASK_MARKER);
+    expect(followupTasks[0].description).toContain("Addition Readiness");
   });
 
   it("keeps fixed-fee additions, legacy proposal states, cost attribution and history intact", async () => {

@@ -569,6 +569,7 @@ export const appRouter = router({
       checklist: kickoffChecklistRecordSchema,
     }).superRefine((input, ctx) => {
       const activeItems = getKickoffChecklistGroups(input.projectType).flatMap(group => group.items);
+      const activeItemIds = new Set(activeItems.map(item => item.id));
       for (const item of activeItems) {
         if (!input.checklist.items[item.id]) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["checklist", "items", item.id], message: "Every visible checklist item must have a state" });
@@ -578,7 +579,7 @@ export const appRouter = router({
         if (!kickoffItemIds.has(itemId)) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["checklist", "items", itemId], message: "Unknown kickoff checklist item" });
         }
-        if (!input.checklist.skipped && itemState.status === "waived" && !itemState.reason?.trim()) {
+        if (!input.checklist.skipped && activeItemIds.has(itemId) && itemState.status === "waived" && !itemState.reason?.trim()) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["checklist", "items", itemId, "reason"], message: "Add a reason when marking an item Waived / N/A" });
         }
       }
@@ -635,6 +636,24 @@ export const appRouter = router({
       notToExceedCents: z.number().int().min(0).optional(),
       revenueTargetCents: z.number().int().min(0).optional(),
       driveFolderUrl: z.string().optional().nullable(),
+      kickoffChecklist: kickoffChecklistRecordSchema.optional(),
+    }).superRefine((input, ctx) => {
+      if (!input.kickoffChecklist) return;
+      const activeItems = getKickoffChecklistGroups(input.projectType ?? null).flatMap(group => group.items);
+      const activeItemIds = new Set(activeItems.map(item => item.id));
+      for (const item of activeItems) {
+        if (!input.kickoffChecklist.items[item.id]) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["kickoffChecklist", "items", item.id], message: "Every visible checklist item must have a state" });
+        }
+      }
+      for (const [itemId, itemState] of Object.entries(input.kickoffChecklist.items)) {
+        if (!kickoffItemIds.has(itemId)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["kickoffChecklist", "items", itemId], message: "Unknown kickoff checklist item" });
+        }
+        if (!input.kickoffChecklist.skipped && activeItemIds.has(itemId) && itemState.status === "waived" && !itemState.reason?.trim()) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["kickoffChecklist", "items", itemId, "reason"], message: "Add a reason when marking an item Waived / N/A" });
+        }
+      }
     })).mutation(async ({ input, ctx }) => {
       await assertTenantReference("teamMember", input.projectManagerId, ctx.organizationId);
       const limits = await getOrgPlanLimits(ctx);

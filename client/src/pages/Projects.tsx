@@ -4,6 +4,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { useEffectiveAdmin, useEffectiveRole } from "@/contexts/StaffPreviewContext";
 import { useSubscription } from "@/hooks/useSubscription";
 import { BudgetBar } from "@/components/BudgetBar";
+import { KickoffChecklist } from "@/components/KickoffChecklist";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -61,7 +62,12 @@ import {
 } from "@shared/constants";
 import { toast } from "sonner";
 import { daysUntilUTC } from "@/lib/utils";
-import { KICKOFF_PROJECT_TYPE_LABELS, KICKOFF_PROJECT_TYPES, type KickoffProjectType } from "@shared/kickoffChecklist";
+import {
+  createDefaultKickoffChecklist,
+  hasWaivedItemsWithoutReason,
+  type KickoffChecklistRecord,
+  type KickoffProjectType,
+} from "@shared/kickoffChecklist";
 
 const statusColorMap: Record<string, string> = {
   on_track: "bg-emerald-500/10 text-emerald-700 border-emerald-200",
@@ -109,6 +115,12 @@ export default function Projects() {
   const [archivedExpanded, setArchivedExpanded] = useState(false);
   const [newProjectBillingType, setNewProjectBillingType] = useState<"fixed_fee" | "hourly">("fixed_fee");
   const [newProjectType, setNewProjectType] = useState<KickoffProjectType | "">("");
+  const [newProjectChecklist, setNewProjectChecklist] = useState<KickoffChecklistRecord>(() => createDefaultKickoffChecklist());
+  const resetNewProjectForm = () => {
+    setNewProjectBillingType("fixed_fee");
+    setNewProjectType("");
+    setNewProjectChecklist(createDefaultKickoffChecklist());
+  };
 
   const { user } = useAuth();
   const isAdmin = useEffectiveAdmin(user?.role);
@@ -137,12 +149,11 @@ export default function Projects() {
       utils.projects.list.invalidate();
       utils.dashboard.stats.invalidate();
       setDialogOpen(false);
-      setNewProjectBillingType("fixed_fee");
-      setNewProjectType("");
+      resetNewProjectForm();
       toast.success("Project created successfully");
     },
     onError: (err) => {
-      if (err.message.includes("Upgrade")) toast.error(err.message);
+      toast.error(err.message || "Could not create the project.");
     },
   });
 
@@ -208,6 +219,13 @@ export default function Projects() {
 
   const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (
+      !newProjectChecklist.skipped &&
+      hasWaivedItemsWithoutReason(newProjectChecklist, newProjectType || null)
+    ) {
+      toast.error("Add a reason for every item marked Waived / N/A before creating the project.");
+      return;
+    }
     const fd = new FormData(e.currentTarget);
     const billingType = (fd.get("billingType") as "fixed_fee" | "hourly") || "fixed_fee";
     const contractedFeeDollars = Number(fd.get("contractedFee") || 0);
@@ -219,6 +237,7 @@ export default function Projects() {
       projectManagerId: fd.get("projectManagerId") ? Number(fd.get("projectManagerId")) : undefined,
       phase: (fd.get("phase") as any) || "pre_design",
       projectType: newProjectType || undefined,
+      kickoffChecklist: newProjectChecklist,
       description: (fd.get("description") as string) || undefined,
       deadline: fd.get("deadline") ? new Date(fd.get("deadline") as string) : undefined,
       billingType,
@@ -419,13 +438,13 @@ export default function Projects() {
             {projects?.length ?? 0} projects in your studio
           </p>
         </div>
-        <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) { setNewProjectBillingType("fixed_fee"); setNewProjectType(""); } }}>
+        <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) resetNewProjectForm(); }}>
           <DialogTrigger asChild>
             <Button disabled={atProjectLimit} title={atProjectLimit ? `Your plan allows up to ${maxProjects} active projects` : undefined}>
               <Plus className="h-4 w-4 mr-2" /> New Project
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-lg">
+          <DialogContent className="sm:max-w-4xl max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle>Create New Project</DialogTitle>
             </DialogHeader>
@@ -434,20 +453,16 @@ export default function Projects() {
                 <Label htmlFor="name">Project Name</Label>
                 <Input id="name" name="name" placeholder="e.g., Riverside Cultural Center" required />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="projectType">Project type</Label>
-                <select
-                  id="projectType"
-                  value={newProjectType || "unselected"}
-                  onChange={(e) => setNewProjectType(e.target.value === "unselected" ? "" : (e.target.value as KickoffProjectType))}
-                  className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  <option value="unselected">Select a project type</option>
-                  {KICKOFF_PROJECT_TYPES.map((type) => (
-                    <option key={type} value={type}>{KICKOFF_PROJECT_TYPE_LABELS[type]}</option>
-                  ))}
-                </select>
-              </div>
+              <KickoffChecklist
+                mode="create"
+                projectType={newProjectType || null}
+                checklistValue={newProjectChecklist}
+                canEdit
+                onDraftChange={(type, checklist) => {
+                  setNewProjectType(type ?? "");
+                  setNewProjectChecklist(checklist);
+                }}
+              />
               <div className="grid grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="clientName">Client</Label>

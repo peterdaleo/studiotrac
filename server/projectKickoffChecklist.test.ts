@@ -7,11 +7,11 @@ import { appRouter } from "./routers";
 import * as db from "./db";
 import * as tenantAuthorization from "./tenantAuthorization";
 
-function caller(role: "admin" | "pm" | "user", id = 11) {
+function caller(role: "admin" | "pm" | "user", id = 11, isSuperAdmin = false) {
   return appRouter.createCaller({
     req: {} as any,
     res: {} as any,
-    user: { id, role, organizationId: 42, isSuperAdmin: false } as any,
+    user: { id, role, organizationId: 42, isSuperAdmin } as any,
     organizationId: 42,
   });
 }
@@ -19,6 +19,66 @@ function caller(role: "admin" | "pm" | "user", id = 11) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("project kickoff checklist route", () => {
+  it("passes a skipped creation checklist into project persistence", async () => {
+    vi.spyOn(db, "listProjects").mockResolvedValue([] as any);
+    const create = vi
+      .spyOn(db, "createProject")
+      .mockResolvedValue({ id: 91 } as any);
+    const checklist = createDefaultKickoffChecklist();
+    checklist.skipped = true;
+    checklist.items[UNIVERSAL_KICKOFF_GROUPS[0].items[0].id] = {
+      status: "waived",
+      reason: "",
+    };
+
+    await expect(
+      caller("pm", 11, true).projects.create({
+        name: "Synthetic kickoff creation",
+        projectType: "addition",
+        kickoffChecklist: checklist,
+      })
+    ).resolves.toEqual({ id: 91 });
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectType: "addition",
+        kickoffChecklist: checklist,
+      }),
+      42
+    );
+  });
+
+  it("rejects a waived creation item without a reason unless the whole checklist is skipped", async () => {
+    const create = vi.spyOn(db, "createProject");
+    const checklist = createDefaultKickoffChecklist();
+    checklist.items[UNIVERSAL_KICKOFF_GROUPS[0].items[0].id] = {
+      status: "waived",
+      reason: " ",
+    };
+
+    await expect(
+      caller("admin", 11, true).projects.create({
+        name: "Synthetic invalid kickoff creation",
+        projectType: "new_building",
+        kickoffChecklist: checklist,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it("does not block creation on an invisible waiver from a previously selected project type", async () => {
+    vi.spyOn(db, "listProjects").mockResolvedValue([] as any);
+    const create = vi.spyOn(db, "createProject").mockResolvedValue({ id: 92 } as any);
+    const checklist = createDefaultKickoffChecklist();
+    checklist.items["addition.existing_documents"] = { status: "waived", reason: "" };
+
+    await expect(caller("pm", 11, true).projects.create({
+      name: "Synthetic type change",
+      projectType: "new_building",
+      kickoffChecklist: checklist,
+    })).resolves.toEqual({ id: 92 });
+    expect(create).toHaveBeenCalled();
+  });
+
   it("allows a PM to save a valid checklist and scopes the save to the project workspace", async () => {
     vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue({
       id: 7,

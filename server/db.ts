@@ -33,9 +33,9 @@ import {
 import { getSubBudgetCapContribution, type ProjectSubBudgetSummary, type SubBudgetItem, type SubBudgetOption } from "../shared/subBudgets";
 import {
   buildKickoffFollowupDescription,
-  createDefaultKickoffChecklist,
   KICKOFF_FOLLOWUP_TASK_MARKER,
   KICKOFF_FOLLOWUP_TASK_TITLE,
+  normalizeKickoffChecklist,
   type KickoffChecklistRecord,
   type KickoffProjectType,
 } from "../shared/kickoffChecklist";
@@ -763,7 +763,7 @@ export async function createProject(data: InsertProject, orgId?: number | null) 
     notToExceedCents: data.notToExceedCents,
     revenueTargetCents: data.revenueTargetCents,
   });
-  const checklist = createDefaultKickoffChecklist();
+  const checklist = normalizeKickoffChecklist(data.kickoffChecklist);
   const values = {
     ...data,
     ...terms,
