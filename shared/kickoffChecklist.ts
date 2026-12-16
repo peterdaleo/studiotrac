@@ -292,10 +292,9 @@ export function buildKickoffFollowupDescription(
   const intro = checklist.skipped
     ? "The kickoff checklist was skipped. Confirm the missing readiness information below; proceeding without it may mean essential information is missed."
     : "Follow up on the project information that is still unconfirmed in the kickoff checklist.";
-  const lines = pending.map(({ groupTitle, item }) => {
-    const details = checklist.items[item.id]?.details?.trim();
-    return `- ${groupTitle}: ${item.label}${details ? `\n  Details provided: ${details}` : ""}`;
-  });
+  const lines = pending.map(
+    ({ groupTitle, item }) => `- ${groupTitle}: ${item.label}`
+  );
   return `${KICKOFF_FOLLOWUP_TASK_MARKER}\n${intro}\n\nItems to confirm:\n${lines.join("\n")}`;
 }
 

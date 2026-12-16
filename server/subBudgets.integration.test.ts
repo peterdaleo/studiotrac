@@ -152,8 +152,8 @@ describe.skipIf(!enabled)("sub-budgets — isolated database integration", () =>
     });
     expect(followupTasks[0].description).toContain(KICKOFF_FOLLOWUP_TASK_MARKER);
     expect(followupTasks[0].description).toContain("Addition Readiness");
-    expect(followupTasks[0].description).toContain(
-      "Details provided: Site access is coordinated through the building manager."
+    expect(followupTasks[0].description).not.toContain(
+      "Site access is coordinated through the building manager."
     );
   });
 

@@ -27,10 +27,12 @@ import { canPmSelfAssignUnassignedTask } from "./taskAssignmentAuthorization";
 import { getLocalUploadUrl } from "./_core/protectedUploadRoute";
 import { validateCoordinationAttachmentUpload } from "./coordinationAttachmentValidation";
 import {
+  KICKOFF_FOLLOWUP_TASK_MARKER,
   KICKOFF_PROJECT_TYPES,
   getKickoffChecklistGroups,
   PROJECT_TYPE_KICKOFF_GROUPS,
   UNIVERSAL_KICKOFF_GROUPS,
+  type KickoffChecklistRecord,
 } from "@shared/kickoffChecklist";
 // Resend and Twilio are lazy-loaded on first use to avoid OOM on Railway startup.
 // The 20MB Twilio package loaded statically was causing the container to crash within ~14s.
@@ -94,6 +96,30 @@ function requireProspectOrganization(organizationId: number | null) {
     throw new TRPCError({ code: "FORBIDDEN", message: "Prospects require an organization workspace." });
   }
   return organizationId;
+}
+
+function canSeeKickoffDetails(role: string) {
+  return role === "admin" || role === "pm";
+}
+
+function redactKickoffDetails<T extends { kickoffChecklist: KickoffChecklistRecord | null }>(project: T, role: string): T {
+  if (canSeeKickoffDetails(role) || !project.kickoffChecklist) return project;
+  const checklist = project.kickoffChecklist;
+  return {
+    ...project,
+    kickoffChecklist: {
+      ...checklist,
+      items: Object.fromEntries(Object.entries(checklist.items).map(([id, item]) => [id, {
+        status: item.status,
+        reason: item.reason?.trim() ? "Reason available to project managers." : "",
+      }])),
+    },
+  };
+}
+
+function redactKickoffTask<T extends { description: string | null }>(task: T, role: string): T {
+  if (canSeeKickoffDetails(role) || !task.description?.startsWith(KICKOFF_FOLLOWUP_TASK_MARKER)) return task;
+  return { ...task, description: `${KICKOFF_FOLLOWUP_TASK_MARKER}\nFor details, contact a project manager.` };
 }
 
 const absenceTypeSchema = z.enum(["full_day", "partial_day", "work_from_home"]);
@@ -558,11 +584,13 @@ export const appRouter = router({
       managerId: z.number().optional(),
     }).optional()).query(async ({ input, ctx }) => {
       if (input?.managerId != null) await assertTenantEntity("teamMember", input.managerId, ctx.organizationId);
-      return filterTenantRows("project", await db.listProjects(input ?? undefined, ctx.organizationId), ctx.organizationId);
+      return (await filterTenantRows("project", await db.listProjects(input ?? undefined, ctx.organizationId), ctx.organizationId))
+        .map(project => redactKickoffDetails(project, ctx.user.role));
     }),
     get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input, ctx }) => {
       await assertTenantEntity("project", input.id, ctx.organizationId);
-      return db.getProject(input.id);
+      const project = await db.getProject(input.id);
+      return project ? redactKickoffDetails(project, ctx.user.role) : project;
     }),
     saveKickoffChecklist: adminOrPmProcedure.input(z.object({
       projectId: z.number().int().positive(),
@@ -788,11 +816,13 @@ export const appRouter = router({
     }).optional()).query(async ({ input, ctx }) => {
       if (input?.projectId != null) await assertTenantEntity("project", input.projectId, ctx.organizationId);
       if (input?.assigneeId != null) await assertTenantEntity("teamMember", input.assigneeId, ctx.organizationId);
-      return filterTenantRows("task", await db.listTasks(input ?? undefined, ctx.organizationId), ctx.organizationId);
+      return (await filterTenantRows("task", await db.listTasks(input ?? undefined, ctx.organizationId), ctx.organizationId))
+        .map(task => redactKickoffTask(task, ctx.user.role));
     }),
     get: protectedProcedure.input(z.object({ id: z.number() })).query(async ({ input, ctx }) => {
       await assertTenantEntity("task", input.id, ctx.organizationId);
-      return db.getTask(input.id);
+      const task = await db.getTask(input.id);
+      return task ? redactKickoffTask(task, ctx.user.role) : task;
     }),
     create: protectedProcedure.input(z.object({
       projectId: z.number(),
@@ -1152,7 +1182,14 @@ export const appRouter = router({
 
   // ── Gantt Timeline ──────────────────────────────────────────
   gantt: router({
-    data: protectedProcedure.query(({ ctx }) => db.getGanttData(ctx.organizationId)),
+    data: protectedProcedure.query(async ({ ctx }) => {
+      const data = await db.getGanttData(ctx.organizationId);
+      return {
+        ...data,
+        projects: data.projects.map(project => redactKickoffDetails(project, ctx.user.role)),
+        tasks: data.tasks.map(task => redactKickoffTask(task, ctx.user.role)),
+      };
+    }),
   }),
 
   // ── Project Team Members ────────────────────────────────────

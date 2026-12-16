@@ -187,7 +187,7 @@ export function KickoffChecklist({
   const resumeChecklist = () => {
     const items = Object.fromEntries(Object.entries(checklist.items).map(([id, item]) => [
       id,
-      item.status === "waived" && !item.reason?.trim() ? { status: "pending" as const, reason: "" } : item,
+      item.status === "waived" && !item.reason?.trim() ? { ...item, status: "pending" as const, reason: "" } : item,
     ]));
     const resumed = { ...checklist, skipped: false, items };
     if (isCreationFlow) {

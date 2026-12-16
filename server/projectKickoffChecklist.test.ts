@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createDefaultKickoffChecklist,
+  KICKOFF_FOLLOWUP_TASK_MARKER,
   UNIVERSAL_KICKOFF_GROUPS,
 } from "../shared/kickoffChecklist";
 import { appRouter } from "./routers";
@@ -19,6 +20,57 @@ function caller(role: "admin" | "pm" | "user", id = 11, isSuperAdmin = false) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("project kickoff checklist route", () => {
+  it("returns checklist answers only to PMs and admins in both project read routes", async () => {
+    const checklist = createDefaultKickoffChecklist();
+    const id = UNIVERSAL_KICKOFF_GROUPS[0].items[0].id;
+    checklist.items[id] = { status: "waived", reason: "Private waiver", details: "Private budget: $123,456" };
+    const project = { id: 7, organizationId: 42, kickoffChecklist: checklist };
+    vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue(project as any);
+    vi.spyOn(tenantAuthorization, "filterTenantRows").mockImplementation(async (_kind, rows) => rows as any);
+    vi.spyOn(db, "getProject").mockResolvedValue(project as any);
+    vi.spyOn(db, "listProjects").mockResolvedValue([project] as any);
+
+    for (const role of ["pm", "admin"] as const) {
+      expect((await caller(role).projects.get({ id: 7 }))?.kickoffChecklist?.items[id].details).toBe("Private budget: $123,456");
+      expect((await caller(role).projects.list())[0].kickoffChecklist?.items[id].reason).toBe("Private waiver");
+    }
+    const staffGet = await caller("user").projects.get({ id: 7 });
+    const staffList = await caller("user").projects.list();
+    for (const row of [staffGet, staffList[0]]) {
+      expect(row?.kickoffChecklist?.items[id]).toEqual({
+        status: "waived", reason: "Reason available to project managers.",
+      });
+      expect(JSON.stringify(row)).not.toContain("Private budget");
+      expect(JSON.stringify(row)).not.toContain("Private waiver");
+    }
+  });
+
+  it("hides generated task descriptions from staff, including older descriptions with checklist details", async () => {
+    const task = { id: 8, organizationId: 42, projectId: 7, description: `${KICKOFF_FOLLOWUP_TASK_MARKER}\nDetails provided: Private budget: $123,456` };
+    vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue(task as any);
+    vi.spyOn(tenantAuthorization, "filterTenantRows").mockImplementation(async (_kind, rows) => rows as any);
+    vi.spyOn(db, "getTask").mockResolvedValue(task as any);
+    vi.spyOn(db, "listTasks").mockResolvedValue([task] as any);
+
+    expect((await caller("pm").tasks.get({ id: 8 }))?.description).toContain("Private budget");
+    expect((await caller("user").tasks.get({ id: 8 }))?.description).not.toContain("Private budget");
+    expect((await caller("user").tasks.list())[0].description).not.toContain("Private budget");
+  });
+
+  it("also redacts checklist answers and older task descriptions in Gantt data", async () => {
+    const checklist = createDefaultKickoffChecklist();
+    const id = UNIVERSAL_KICKOFF_GROUPS[0].items[0].id;
+    checklist.items[id] = { status: "pending", details: "Private budget: $123,456" };
+    vi.spyOn(db, "getGanttData").mockResolvedValue({
+      projects: [{ id: 7, kickoffChecklist: checklist }],
+      tasks: [{ id: 8, description: `${KICKOFF_FOLLOWUP_TASK_MARKER}\nPrivate budget: $123,456` }],
+      members: [],
+    } as any);
+
+    expect(JSON.stringify(await caller("user").gantt.data())).not.toContain("Private budget");
+    expect(JSON.stringify(await caller("pm").gantt.data())).toContain("Private budget");
+  });
+
   it("passes a skipped creation checklist into project persistence", async () => {
     vi.spyOn(db, "listProjects").mockResolvedValue([] as any);
     const create = vi

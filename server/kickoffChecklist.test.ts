@@ -54,16 +54,15 @@ describe("StudioTrac kickoff checklist", () => {
     );
   });
 
-  it("preserves inline details and carries them into the PM follow-up task", () => {
+  it("preserves inline details without copying them into broadly readable tasks", () => {
     const checklist = createDefaultKickoffChecklist();
     const item = UNIVERSAL_KICKOFF_GROUPS[0].items[0];
     const details = "Project sponsor is the facilities director; approvals meet monthly.";
     checklist.items[item.id] = { status: "pending", details };
 
     expect(normalizeKickoffChecklist(checklist).items[item.id]?.details).toBe(details);
-    expect(buildKickoffFollowupDescription(checklist, null)).toContain(
-      `Details provided: ${details}`
-    );
+    expect(buildKickoffFollowupDescription(checklist, null)).toContain(item.label);
+    expect(buildKickoffFollowupDescription(checklist, null)).not.toContain(details);
   });
 
   it("lets the whole checklist be skipped with a warning and keeps unconfirmed items in the task", () => {
