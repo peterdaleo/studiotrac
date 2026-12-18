@@ -7,6 +7,7 @@ import {
 import { appRouter } from "./routers";
 import * as db from "./db";
 import * as tenantAuthorization from "./tenantAuthorization";
+import * as workspaceAccess from "./workspaceAccess";
 
 function caller(role: "admin" | "pm" | "user", id = 11, isSuperAdmin = false) {
   return appRouter.createCaller({
@@ -156,6 +157,31 @@ describe("project kickoff checklist route", () => {
     expect(save).toHaveBeenCalledWith(7, "new_building", checklist, 42);
   });
 
+  it("accepts a single PM-defined Other item under an active heading and rejects duplicates", async () => {
+    vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue({ id: 7, organizationId: 42 } as any);
+    const save = vi.spyOn(db, "saveProjectKickoffChecklist").mockResolvedValue({ success: true } as any);
+    const checklist = createDefaultKickoffChecklist();
+    checklist.customItems = [{ id: "other_12345678", groupId: "goals_scope" }];
+    checklist.items["other_12345678"] = { status: "pending", details: "Additional project-specific consideration." };
+    await expect(caller("pm").projects.saveKickoffChecklist({
+      projectId: 7, projectType: "addition", checklist,
+    })).resolves.toEqual({ success: true });
+    expect(save).toHaveBeenCalledWith(7, "addition", checklist, 42);
+
+    const duplicateChecklist = {
+      ...checklist,
+      customItems: [
+        ...checklist.customItems,
+        { id: "other_87654321", groupId: "goals_scope" },
+      ],
+      items: { ...checklist.items, "other_87654321": { status: "pending" as const } },
+    };
+    await expect(caller("pm").projects.saveKickoffChecklist({
+      projectId: 7, projectType: "addition", checklist: duplicateChecklist,
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it("rejects inline details longer than the supported limit", async () => {
     vi.spyOn(tenantAuthorization, "assertTenantEntity").mockResolvedValue({
       id: 7,
@@ -235,5 +261,43 @@ describe("project kickoff checklist route", () => {
       })
     ).resolves.toEqual({ success: true, followUpTaskId: 23 });
     expect(save).toHaveBeenCalledWith(7, "retrofit_ti", checklist, 42);
+  });
+
+  it("routes client portal item patches through the token-scoped persistence helper", async () => {
+    const token = "client-token-value";
+    vi.spyOn(db, "getShareToken").mockResolvedValue({
+      token,
+      organizationId: 42,
+      projectId: 7,
+      clientName: null,
+    } as any);
+    vi.spyOn(workspaceAccess, "isOrganizationWorkspaceAccessible").mockResolvedValue(true);
+    const save = vi.spyOn(db, "savePublicProjectKickoffItemUpdates")
+      .mockResolvedValue({ success: true, followUpTaskId: 22 } as any);
+    const updates = {
+      "universal.client_contacts": { status: "complete" as const, details: "Client contact is Alex." },
+    };
+
+    await expect(caller("user").portal.saveKickoffChecklist({ token, projectId: 7, items: updates }))
+      .resolves.toEqual({ success: true, followUpTaskId: 22 });
+    expect(save).toHaveBeenCalledWith(token, 7, updates);
+  });
+
+  it("rejects portal attempts to update checklist settings or submit an oversized patch", async () => {
+    const token = "client-token-value";
+    const save = vi.spyOn(db, "savePublicProjectKickoffItemUpdates");
+    await expect(caller("user").portal.saveKickoffChecklist({
+      token,
+      projectId: 7,
+      items: { "universal.client_contacts": { status: "complete" } },
+      skipped: true,
+    } as any)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const tooManyItems = Object.fromEntries(Array.from({ length: 30 }, (_, index) => [
+      `item_${index}`,
+      { status: "pending" as const },
+    ]));
+    await expect(caller("user").portal.saveKickoffChecklist({ token, projectId: 7, items: tooManyItems }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(save).not.toHaveBeenCalled();
   });
 });

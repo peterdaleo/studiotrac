@@ -17,10 +17,15 @@ export type KickoffChecklistItemState = {
   reason?: string;
   details?: string;
 };
+export type KickoffChecklistCustomItem = {
+  id: string;
+  groupId: string;
+};
 export type KickoffChecklistRecord = {
   version: 1;
   skipped: boolean;
   items: Record<string, KickoffChecklistItemState>;
+  customItems?: KickoffChecklistCustomItem[];
 };
 export type KickoffChecklistItem = {
   id: string;
@@ -31,6 +36,7 @@ export type KickoffChecklistGroup = {
   title: string;
   items: KickoffChecklistItem[];
 };
+export const KICKOFF_OTHER_ITEM_ID_PATTERN = /^other_[A-Za-z0-9_-]{8,64}$/;
 
 export const UNIVERSAL_KICKOFF_GROUPS: KickoffChecklistGroup[] = [
   {
@@ -215,12 +221,26 @@ export const PROJECT_TYPE_KICKOFF_GROUPS: Record<
   },
 };
 
+export function getAllKickoffChecklistGroups(): KickoffChecklistGroup[] {
+  return [...UNIVERSAL_KICKOFF_GROUPS, ...Object.values(PROJECT_TYPE_KICKOFF_GROUPS)];
+}
+
 export function getKickoffChecklistGroups(
-  projectType: KickoffProjectType | null | undefined
+  projectType: KickoffProjectType | null | undefined,
+  customItems: KickoffChecklistCustomItem[] = [],
 ): KickoffChecklistGroup[] {
-  return projectType && PROJECT_TYPE_KICKOFF_GROUPS[projectType]
+  const groups = projectType && PROJECT_TYPE_KICKOFF_GROUPS[projectType]
     ? [...UNIVERSAL_KICKOFF_GROUPS, PROJECT_TYPE_KICKOFF_GROUPS[projectType]]
     : [...UNIVERSAL_KICKOFF_GROUPS];
+  return groups.map(group => ({
+    ...group,
+    items: [
+      ...group.items,
+      ...customItems
+        .filter(item => item.groupId === group.id)
+        .map(item => ({ id: item.id, label: "Other" })),
+    ],
+  }));
 }
 
 export function createDefaultKickoffChecklist(): KickoffChecklistRecord {
@@ -232,7 +252,7 @@ export function createDefaultKickoffChecklist(): KickoffChecklistRecord {
     for (const item of group.items)
       items[item.id] = { status: "pending", reason: "" };
   }
-  return { version: 1, skipped: false, items };
+  return { version: 1, skipped: false, items, customItems: [] };
 }
 
 export function normalizeKickoffChecklist(
@@ -248,6 +268,30 @@ export function normalizeKickoffChecklist(
   )
     return fallback;
   const normalized = createDefaultKickoffChecklist();
+  const validGroups = new Set(getAllKickoffChecklistGroups().map(group => group.id));
+  const usedGroups = new Set<string>();
+  const usedIds = new Set(Object.keys(normalized.items));
+  const customItems: KickoffChecklistCustomItem[] = [];
+  if (Array.isArray(candidate.customItems)) {
+    for (const item of candidate.customItems) {
+      if (!item || typeof item !== "object") continue;
+      const { id, groupId } = item as KickoffChecklistCustomItem;
+      if (
+        typeof id !== "string" ||
+        !KICKOFF_OTHER_ITEM_ID_PATTERN.test(id) ||
+        typeof groupId !== "string" ||
+        !validGroups.has(groupId) ||
+        usedGroups.has(groupId) ||
+        usedIds.has(id) ||
+        customItems.length >= validGroups.size
+      ) continue;
+      usedGroups.add(groupId);
+      usedIds.add(id);
+      customItems.push({ id, groupId });
+      normalized.items[id] = { status: "pending", reason: "" };
+    }
+  }
+  normalized.customItems = customItems;
   for (const [id, state] of Object.entries(candidate.items)) {
     if (!(id in normalized.items) || !state || typeof state !== "object")
       continue;
@@ -266,7 +310,7 @@ export function getPendingKickoffItems(
   checklist: KickoffChecklistRecord,
   projectType: KickoffProjectType | null | undefined
 ): Array<{ groupTitle: string; item: KickoffChecklistItem }> {
-  return getKickoffChecklistGroups(projectType).flatMap(group =>
+  return getKickoffChecklistGroups(projectType, checklist.customItems).flatMap(group =>
     group.items
       .filter(item => {
         const state = checklist.items[item.id];
@@ -302,11 +346,58 @@ export function hasWaivedItemsWithoutReason(
   checklist: KickoffChecklistRecord,
   projectType: KickoffProjectType | null | undefined
 ): boolean {
-  return getKickoffChecklistGroups(projectType).some(group =>
+  return getKickoffChecklistGroups(projectType, checklist.customItems).some(group =>
     group.items.some(
       item =>
         checklist.items[item.id]?.status === "waived" &&
         !checklist.items[item.id]?.reason?.trim()
     )
   );
+}
+
+export function doesKickoffShareTokenCoverProject(
+  token: { projectId: number | null; clientName: string | null; organizationId: number | null },
+  project: { id: number; clientName: string | null; organizationId: number | null },
+): boolean {
+  if (token.organizationId == null || token.organizationId !== project.organizationId) return false;
+  return token.projectId === project.id || (
+    token.projectId == null &&
+    token.clientName != null &&
+    token.clientName === project.clientName
+  );
+}
+
+export type PublicKickoffPatchResult =
+  | { ok: true; checklist: KickoffChecklistRecord }
+  | { ok: false; reason: "item" | "patch" | "text" | "waiver" };
+
+export function applyPublicKickoffItemUpdates(
+  value: unknown,
+  projectType: KickoffProjectType | null,
+  updates: Record<string, Partial<KickoffChecklistItemState>>,
+): PublicKickoffPatchResult {
+  const updateCount = Object.keys(updates).length;
+  if (updateCount < 1 || updateCount > 29) return { ok: false, reason: "patch" };
+  const checklist = normalizeKickoffChecklist(value);
+  const visibleIds = new Set(
+    getKickoffChecklistGroups(projectType, checklist.customItems).flatMap(group => group.items.map(item => item.id)),
+  );
+  for (const [itemId, update] of Object.entries(updates)) {
+    if (!visibleIds.has(itemId)) return { ok: false, reason: "item" };
+    if (!update || Object.keys(update).length === 0 || Object.keys(update).some(key => !["status", "reason", "details"].includes(key))) {
+      return { ok: false, reason: "patch" };
+    }
+    if (
+      (update.status !== undefined && !["pending", "complete", "waived"].includes(update.status)) ||
+      (update.reason !== undefined && typeof update.reason !== "string") ||
+      (update.details !== undefined && typeof update.details !== "string")
+    ) return { ok: false, reason: "patch" };
+    if (
+      (update.reason?.length ?? 0) > 1000 ||
+      (update.details?.length ?? 0) > 1000
+    ) return { ok: false, reason: "text" };
+    checklist.items[itemId] = { ...checklist.items[itemId], ...update };
+  }
+  if (hasWaivedItemsWithoutReason(checklist, projectType)) return { ok: false, reason: "waiver" };
+  return { ok: true, checklist };
 }

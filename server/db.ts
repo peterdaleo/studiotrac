@@ -32,11 +32,14 @@ import {
 } from "../drizzle/schema";
 import { getSubBudgetCapContribution, type ProjectSubBudgetSummary, type SubBudgetItem, type SubBudgetOption } from "../shared/subBudgets";
 import {
+  applyPublicKickoffItemUpdates,
   buildKickoffFollowupDescription,
+  doesKickoffShareTokenCoverProject,
   KICKOFF_FOLLOWUP_TASK_MARKER,
   KICKOFF_FOLLOWUP_TASK_TITLE,
   normalizeKickoffChecklist,
   type KickoffChecklistRecord,
+  type KickoffChecklistItemState,
   type KickoffProjectType,
 } from "../shared/kickoffChecklist";
 import { getLocalUploadKey, getLocalUploadUrl } from "./_core/protectedUploadRoute";
@@ -899,12 +902,13 @@ export async function saveProjectKickoffChecklist(
   projectType: KickoffProjectType | null,
   checklist: KickoffChecklistRecord,
   orgId: number | null | undefined,
+  existingTransaction?: any,
 ) {
   requireOrganizationId(orgId);
   const db = await getDb();
   if (!db) throw new Error("Database not available");
 
-  return db.transaction(async (tx) => {
+  const persist = async (tx: any) => {
     const [project] = await tx.select({ id: projects.id, projectManagerId: projects.projectManagerId })
       .from(projects)
       .where(and(eq(projects.id, projectId), eq(projects.organizationId, orgId)))
@@ -918,7 +922,7 @@ export async function saveProjectKickoffChecklist(
       .where(and(eq(projects.id, projectId), eq(projects.organizationId, orgId)));
 
     const description = buildKickoffFollowupDescription(checklist, projectType);
-    const projectTasks = await tx.select().from(tasks)
+    const projectTasks: (typeof tasks.$inferSelect)[] = await tx.select().from(tasks)
       .where(and(eq(tasks.projectId, projectId), eq(tasks.organizationId, orgId)))
       .for("update");
     const generatedTasks = projectTasks.filter(task =>
@@ -972,6 +976,51 @@ export async function saveProjectKickoffChecklist(
       orgId,
     );
     return { success: true, followUpTaskId };
+  };
+  return existingTransaction ? persist(existingTransaction) : db.transaction(persist);
+}
+
+export async function savePublicProjectKickoffItemUpdates(
+  token: string,
+  projectId: number,
+  updates: Record<string, Partial<KickoffChecklistItemState>>,
+) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.transaction(async (tx) => {
+    const now = new Date();
+    const [shareToken] = await tx.select().from(clientShareTokens)
+      .where(and(
+        eq(clientShareTokens.token, token),
+        eq(clientShareTokens.isActive, true),
+        or(isNull(clientShareTokens.expiresAt), gt(clientShareTokens.expiresAt, now)),
+      ))
+      .limit(1)
+      .for("update");
+    if (!shareToken || shareToken.organizationId == null) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Checklist link is invalid or expired" });
+    }
+
+    const [project] = await tx.select().from(projects)
+      .where(and(eq(projects.id, projectId), eq(projects.organizationId, shareToken.organizationId)))
+      .limit(1)
+      .for("update");
+    const tokenCoversProject = project && doesKickoffShareTokenCoverProject(shareToken, project);
+    if (!project || !tokenCoversProject) {
+      throw new TRPCError({ code: "NOT_FOUND", message: "Project not found for this checklist link" });
+    }
+
+    const projectType = project.projectType as KickoffProjectType | null;
+    const patchResult = applyPublicKickoffItemUpdates(project.kickoffChecklist, projectType, updates);
+    if (!patchResult.ok) {
+      const message = patchResult.reason === "text"
+        ? "Checklist text exceeds the 1000-character limit"
+        : patchResult.reason === "waiver"
+          ? "Add a reason for every item marked Waived / N/A"
+          : "Checklist item update is invalid or unavailable";
+      throw new TRPCError({ code: "BAD_REQUEST", message });
+    }
+    return saveProjectKickoffChecklist(projectId, projectType, patchResult.checklist, shareToken.organizationId, tx);
   });
 }
 
@@ -1861,6 +1910,8 @@ export async function getPublicClientData(clientName: string, organizationId: nu
         billing100: project.billing100,
         billingOk: project.billingOk,
         description: project.description,
+        projectType: project.projectType,
+        kickoffChecklist: project.kickoffChecklist ? normalizeKickoffChecklist(project.kickoffChecklist) : null,
         driveFolderUrl: project.clientPortalFolderVisible ? project.driveFolderUrl : null,
         clientCoordinationPath: getClientCoordinationPath(coordinationSheet),
         managerName,
@@ -1896,6 +1947,7 @@ export async function getPublicProjectData(projectId: number) {
   const coordinationSheet = await getCoordinationSheetByProject(projectId);
   return {
     project: {
+      id: project[0].id,
       name: project[0].name,
       clientName: project[0].clientName,
       address: project[0].address,
@@ -1910,6 +1962,8 @@ export async function getPublicProjectData(projectId: number) {
       billing100: project[0].billing100,
       billingOk: project[0].billingOk,
       description: project[0].description,
+      projectType: project[0].projectType,
+      kickoffChecklist: project[0].kickoffChecklist ? normalizeKickoffChecklist(project[0].kickoffChecklist) : null,
       driveFolderUrl: project[0].clientPortalFolderVisible ? project[0].driveFolderUrl : null,
       clientCoordinationPath: getClientCoordinationPath(coordinationSheet),
       managerName,

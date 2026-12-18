@@ -316,12 +316,22 @@ export default function ProjectDetail() {
   const { data: netIncomeData } = trpc.netIncome.project.useQuery({ projectId }, { enabled: canViewProjectFinancials && !isInternalProject });
   // Budget burn rate — available to all authenticated users; dollar amounts gated by isAdmin in the component
   const { data: burnRate } = trpc.timeAnalytics.projectBurnRate.useQuery({ projectId });
+  const activeTimer = trpc.timeEntries.activeTimer.useQuery();
   const { data: billingPhases } = trpc.projects.billingPhases.useQuery({ projectId });
   const { data: projectHours } = trpc.timeAnalytics.projectBreakdown.useQuery(
     { projectId },
     { enabled: canViewProjectFinancials },
   );
   const utils = trpc.useUtils();
+  const startProjectTimer = trpc.timeEntries.startTimer.useMutation({
+    onSuccess: () => {
+      toast.success("Timer started on this project");
+      utils.timeEntries.activeTimer.invalidate();
+      utils.timeAnalytics.projectBreakdown.invalidate({ projectId });
+      utils.timeAnalytics.projectBurnRate.invalidate({ projectId });
+    },
+    onError: (error) => toast.error(`Failed to start timer: ${error.message}`),
+  });
   const isHourlyProject = (project?.billingType ?? burnRate?.billingType) === "hourly";
 
   const updateProject = trpc.projects.update.useMutation({
@@ -845,6 +855,32 @@ export default function ProjectDetail() {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          {activeTimer.isLoading ? (
+            <Button variant="outline" size="sm" disabled>
+              <Clock className="h-3.5 w-3.5 mr-1.5" /> Checking timer…
+            </Button>
+          ) : activeTimer.data?.projectId === projectId ? (
+            <Button variant="outline" size="sm" disabled aria-live="polite">
+              <Clock className="h-3.5 w-3.5 mr-1.5" /> Timer running on this project
+            </Button>
+          ) : (
+            <div className="flex flex-col items-start gap-1">
+              <Button
+                variant={activeTimer.data ? "default" : "outline"}
+                size="sm"
+                onClick={() => startProjectTimer.mutate({ projectId })}
+                disabled={startProjectTimer.isPending}
+              >
+                <Clock className="h-3.5 w-3.5 mr-1.5" />
+                {startProjectTimer.isPending ? "Starting timer…" : activeTimer.data ? "Switch timer" : "Start timer"}
+              </Button>
+              {activeTimer.data && (
+                <p className="max-w-64 text-xs text-amber-700" role="status">
+                  A timer is running on project #{activeTimer.data.projectId}. Starting here will immediately stop that timer.
+                </p>
+              )}
+            </div>
+          )}
           {/* Share button */}
           <Dialog open={shareDialogOpen} onOpenChange={setShareDialogOpen}>
             <DialogTrigger asChild>

@@ -28,11 +28,14 @@ import { getLocalUploadUrl } from "./_core/protectedUploadRoute";
 import { validateCoordinationAttachmentUpload } from "./coordinationAttachmentValidation";
 import {
   KICKOFF_FOLLOWUP_TASK_MARKER,
+  KICKOFF_OTHER_ITEM_ID_PATTERN,
   KICKOFF_PROJECT_TYPES,
+  getAllKickoffChecklistGroups,
   getKickoffChecklistGroups,
   PROJECT_TYPE_KICKOFF_GROUPS,
   UNIVERSAL_KICKOFF_GROUPS,
   type KickoffChecklistRecord,
+  type KickoffChecklistItemState,
 } from "@shared/kickoffChecklist";
 // Resend and Twilio are lazy-loaded on first use to avoid OOM on Railway startup.
 // The 20MB Twilio package loaded statically was causing the container to crash within ~14s.
@@ -133,7 +136,42 @@ const kickoffChecklistRecordSchema = z.object({
   version: z.literal(1),
   skipped: z.boolean(),
   items: z.record(z.string(), kickoffChecklistItemSchema),
-}).strict();
+  customItems: z.array(z.object({
+    id: z.string().regex(KICKOFF_OTHER_ITEM_ID_PATTERN),
+    groupId: z.string(),
+  }).strict()).max(9).optional(),
+}).strict().superRefine((checklist, ctx) => {
+  const validGroupIds = new Set(getAllKickoffChecklistGroups().map(group => group.id));
+  const ids = new Set<string>();
+  const groupIds = new Set<string>();
+  (checklist.customItems ?? []).forEach((item, index) => {
+    if (!validGroupIds.has(item.groupId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["customItems", index, "groupId"], message: "Unknown kickoff checklist heading" });
+    }
+    if (ids.has(item.id)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["customItems", index, "id"], message: "Duplicate Other item" });
+    }
+    if (groupIds.has(item.groupId)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["customItems", index, "groupId"], message: "Only one Other item is allowed per heading" });
+    }
+    if (!checklist.items[item.id]) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["items", item.id], message: "Every Other item must have a state" });
+    }
+    ids.add(item.id);
+    groupIds.add(item.groupId);
+  });
+  const knownIds = new Set([...Array.from(kickoffItemIds), ...Array.from(ids)]);
+  for (const id of Object.keys(checklist.items)) {
+    if (!knownIds.has(id)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["items", id], message: "Unknown kickoff checklist item" });
+    }
+  }
+});
+const portalKickoffItemUpdateSchema = z.object({
+  status: z.enum(["pending", "complete", "waived"]).optional(),
+  reason: z.string().max(1000).optional(),
+  details: z.string().max(1000).optional(),
+}).strict().refine(update => Object.keys(update).length > 0, "At least one checklist field must be changed");
 const kickoffItemIds = new Set([
   ...UNIVERSAL_KICKOFF_GROUPS.flatMap(group => group.items.map(item => item.id)),
   ...Object.values(PROJECT_TYPE_KICKOFF_GROUPS).flatMap(group => group.items.map(item => item.id)),
@@ -597,15 +635,16 @@ export const appRouter = router({
       projectType: projectTypeSchema.nullable(),
       checklist: kickoffChecklistRecordSchema,
     }).superRefine((input, ctx) => {
-      const activeItems = getKickoffChecklistGroups(input.projectType).flatMap(group => group.items);
+      const activeItems = getKickoffChecklistGroups(input.projectType, input.checklist.customItems).flatMap(group => group.items);
       const activeItemIds = new Set(activeItems.map(item => item.id));
+      const validItemIds = new Set([...Array.from(kickoffItemIds), ...(input.checklist.customItems ?? []).map(item => item.id)]);
       for (const item of activeItems) {
         if (!input.checklist.items[item.id]) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["checklist", "items", item.id], message: "Every visible checklist item must have a state" });
         }
       }
       for (const [itemId, itemState] of Object.entries(input.checklist.items)) {
-        if (!kickoffItemIds.has(itemId)) {
+        if (!validItemIds.has(itemId)) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["checklist", "items", itemId], message: "Unknown kickoff checklist item" });
         }
         if (!input.checklist.skipped && activeItemIds.has(itemId) && itemState.status === "waived" && !itemState.reason?.trim()) {
@@ -668,15 +707,16 @@ export const appRouter = router({
       kickoffChecklist: kickoffChecklistRecordSchema.optional(),
     }).superRefine((input, ctx) => {
       if (!input.kickoffChecklist) return;
-      const activeItems = getKickoffChecklistGroups(input.projectType ?? null).flatMap(group => group.items);
+      const activeItems = getKickoffChecklistGroups(input.projectType ?? null, input.kickoffChecklist.customItems).flatMap(group => group.items);
       const activeItemIds = new Set(activeItems.map(item => item.id));
+      const validItemIds = new Set([...Array.from(kickoffItemIds), ...(input.kickoffChecklist.customItems ?? []).map(item => item.id)]);
       for (const item of activeItems) {
         if (!input.kickoffChecklist.items[item.id]) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["kickoffChecklist", "items", item.id], message: "Every visible checklist item must have a state" });
         }
       }
       for (const [itemId, itemState] of Object.entries(input.kickoffChecklist.items)) {
-        if (!kickoffItemIds.has(itemId)) {
+        if (!validItemIds.has(itemId)) {
           ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["kickoffChecklist", "items", itemId], message: "Unknown kickoff checklist item" });
         }
         if (!input.kickoffChecklist.skipped && activeItemIds.has(itemId) && itemState.status === "waived" && !itemState.reason?.trim()) {
@@ -1177,6 +1217,26 @@ export const appRouter = router({
       const data = await db.getPublicProjectData(shareToken.projectId);
       if (!data) return { error: "Project not found", data: null, type: null };
       return { error: null, data, type: "project" as const };
+    }),
+    saveKickoffChecklist: publicProcedure.input(z.object({
+      token: z.string().min(1).max(128),
+      projectId: z.number().int().positive(),
+      items: z.record(z.string().max(96), portalKickoffItemUpdateSchema).superRefine((items, ctx) => {
+        const count = Object.keys(items).length;
+        if (count < 1 || count > 29) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Update between 1 and 29 checklist items" });
+        }
+      }),
+    }).strict()).mutation(async ({ input }) => {
+      const shareToken = await db.getShareToken(input.token);
+      if (!shareToken || shareToken.organizationId == null || !await isOrganizationWorkspaceAccessible(shareToken.organizationId)) {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Checklist link is invalid or expired" });
+      }
+      return db.savePublicProjectKickoffItemUpdates(
+        input.token,
+        input.projectId,
+        input.items as Record<string, Partial<KickoffChecklistItemState>>,
+      );
     }),
   }),
 

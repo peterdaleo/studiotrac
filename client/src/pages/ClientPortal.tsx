@@ -26,6 +26,7 @@ import {
 import { useParams } from "wouter";
 import { PROJECT_PHASES, getPhaseLabel } from "@shared/constants";
 import { formatDateUTC } from "@/lib/utils";
+import { KickoffChecklist } from "@/components/KickoffChecklist";
 
 const statusColorMap: Record<string, string> = {
   on_track: "bg-emerald-500/10 text-emerald-700 border-emerald-200",
@@ -42,7 +43,7 @@ const statusLabelMap: Record<string, string> = {
 };
 
 // ── Single-project card (reused in both views) ──────────────────────
-function ProjectCard({ project, notes, files }: { project: any; notes: any[]; files: any[] }) {
+function ProjectCard({ project, notes, files, portalToken }: { project: any; notes: any[]; files: any[]; portalToken: string }) {
   const currentPhaseIndex = PROJECT_PHASES.findIndex((p) => p.value === project.phase);
   const billingMilestones = [
     { label: "25%", reached: project.billing25 },
@@ -69,6 +70,17 @@ function ProjectCard({ project, notes, files }: { project: any; notes: any[]; fi
           {statusLabelMap[project.status] ?? project.status}
         </Badge>
       </div>
+
+      {project.kickoffChecklist && (
+        <KickoffChecklist
+          mode="portal"
+          portalToken={portalToken}
+          projectId={project.id}
+          projectType={project.projectType ?? null}
+          checklistValue={project.kickoffChecklist}
+          canEdit
+        />
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Main Content */}
@@ -292,9 +304,11 @@ function ProjectCard({ project, notes, files }: { project: any; notes: any[]; fi
 function CompletedProjectsSection({
   projects,
   hasActiveBefore,
+  portalToken,
 }: {
   projects: { project: any; notes: any[]; files: any[] }[];
   hasActiveBefore: boolean;
+  portalToken: string;
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -323,7 +337,7 @@ function CompletedProjectsSection({
           {projects.map(({ project, notes, files }, idx) => (
             <div key={project.id ?? idx}>
               {idx > 0 && <Separator className="my-8" />}
-              <ProjectCard project={project} notes={notes} files={files} />
+              <ProjectCard project={project} notes={notes} files={files} portalToken={portalToken} />
             </div>
           ))}
         </div>
@@ -384,7 +398,7 @@ export default function ClientPortal() {
             <span className="text-xs text-muted-foreground">Client Portal</span>
           </div>
           <Badge variant="outline" className="text-xs">
-            <Eye className="h-3 w-3 mr-1" /> Read Only
+            <Eye className="h-3 w-3 mr-1" /> Checklist editable · other details read-only
           </Badge>
         </div>
       </div>
@@ -417,13 +431,13 @@ export default function ClientPortal() {
                       {activeProjects.map(({ project, notes, files }, idx) => (
                         <div key={project.id ?? idx}>
                           {idx > 0 && <Separator className="my-8" />}
-                          <ProjectCard project={project} notes={notes} files={files} />
+                          <ProjectCard project={project} notes={notes} files={files} portalToken={token} />
                         </div>
                       ))}
 
                       {/* Completed projects — collapsed by default */}
                       {completedProjects.length > 0 && (
-                        <CompletedProjectsSection projects={completedProjects} hasActiveBefore={activeProjects.length > 0} />
+                        <CompletedProjectsSection projects={completedProjects} hasActiveBefore={activeProjects.length > 0} portalToken={token} />
                       )}
                     </>
                   );
@@ -444,7 +458,7 @@ export default function ClientPortal() {
                     <span className="font-medium text-slate-700">{project.clientName}</span>
                   </div>
                 )}
-                <ProjectCard project={project} notes={notes} files={files} />
+                <ProjectCard project={project} notes={notes} files={files} portalToken={token} />
               </>
             );
           })()

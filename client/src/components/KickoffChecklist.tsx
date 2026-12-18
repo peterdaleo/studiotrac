@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronRight,
   ClipboardCheck,
+  Plus,
   RotateCcw,
   SkipForward,
 } from "lucide-react";
@@ -40,7 +41,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
-  createDefaultKickoffChecklist,
   getKickoffChecklistGroups,
   getPendingKickoffItems,
   hasWaivedItemsWithoutReason,
@@ -58,7 +58,8 @@ type Props = {
   checklistValue: KickoffChecklistRecord | null;
   driveFolderUrl?: string | null;
   canEdit: boolean;
-  mode?: "existing" | "create";
+  mode?: "existing" | "create" | "portal";
+  portalToken?: string;
   onDraftChange?: (
     projectType: KickoffProjectType | null,
     checklist: KickoffChecklistRecord
@@ -78,9 +79,11 @@ export function KickoffChecklist({
   driveFolderUrl,
   canEdit,
   mode = "existing",
+  portalToken,
   onDraftChange,
 }: Props) {
   const isCreationFlow = mode === "create";
+  const isPortal = mode === "portal";
   const checklistId = projectId ?? "new-project";
   const utils = trpc.useUtils();
   const [selectedProjectType, setSelectedProjectType] = useState<
@@ -89,11 +92,11 @@ export function KickoffChecklist({
   const [checklist, setChecklist] = useState<KickoffChecklistRecord>(() =>
     normalizeKickoffChecklist(checklistValue)
   );
-  const [expanded, setExpanded] = useState(isCreationFlow);
+  const [expanded, setExpanded] = useState(isCreationFlow || isPortal);
   const [skipDialogOpen, setSkipDialogOpen] = useState(false);
   const groups = useMemo(
-    () => getKickoffChecklistGroups(selectedProjectType || null),
-    [selectedProjectType]
+    () => getKickoffChecklistGroups(selectedProjectType || null, checklist.customItems),
+    [selectedProjectType, checklist.customItems]
   );
   const pendingItems = useMemo(
     () => getPendingKickoffItems(checklist, selectedProjectType || null),
@@ -124,6 +127,14 @@ export function KickoffChecklist({
     onError: error =>
       toast.error(`Could not save kickoff checklist: ${error.message}`),
   });
+  const savePortalChecklist = trpc.portal.saveKickoffChecklist.useMutation({
+    onSuccess: () => {
+      if (portalToken) utils.portal.getProject.invalidate({ token: portalToken });
+      toast.success("Checklist updates saved");
+    },
+    onError: error => toast.error(`Could not save checklist updates: ${error.message}`),
+  });
+  const isSaving = saveChecklist.isPending || savePortalChecklist.isPending;
 
   useEffect(() => {
     setSelectedProjectType(projectType ?? "");
@@ -131,8 +142,8 @@ export function KickoffChecklist({
   }, [projectId, projectType, checklistValue]);
 
   useEffect(() => {
-    setExpanded(isCreationFlow);
-  }, [projectId, isCreationFlow]);
+    setExpanded(isCreationFlow || isPortal);
+  }, [projectId, isCreationFlow, isPortal]);
 
   const persist = (nextChecklist: KickoffChecklistRecord, onSuccess?: () => void) => {
     if (projectId == null) return;
@@ -150,7 +161,38 @@ export function KickoffChecklist({
       );
       return;
     }
+    if (isPortal) {
+      if (projectId == null || !portalToken) {
+        toast.error("This checklist link cannot save updates.");
+        return;
+      }
+      const updates = Object.fromEntries(visibleItems.map(item => {
+        const state = checklist.items[item.id] ?? { status: "pending" as const };
+        return [item.id, {
+          status: state.status,
+          reason: state.reason ?? "",
+          details: state.details ?? "",
+        }];
+      }));
+      savePortalChecklist.mutate({ token: portalToken, projectId, items: updates });
+      return;
+    }
     persist(checklist);
+  };
+
+  const addOtherItem = (groupId: string) => {
+    const idPart = typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+    const id = `other_${idPart}`;
+    const next = {
+      ...checklist,
+      skipped: false,
+      customItems: [...(checklist.customItems ?? []), { id, groupId }],
+      items: { ...checklist.items, [id]: { status: "pending" as const, reason: "" } },
+    };
+    setChecklist(next);
+    onDraftChange?.(selectedProjectType || null, next);
   };
 
   const updateItem = (
@@ -159,7 +201,7 @@ export function KickoffChecklist({
   ) => {
     const next = {
       ...checklist,
-      skipped: false,
+      skipped: isPortal ? checklist.skipped : false,
       items: {
         ...checklist.items,
         [itemId]: {
@@ -207,7 +249,7 @@ export function KickoffChecklist({
     onDraftChange?.(nextProjectType || null, next);
   };
 
-  if (!isCreationFlow && !expanded) {
+  if (!isCreationFlow && !isPortal && !expanded) {
     return (
       <Card className="border-0 py-0 shadow-sm">
         <CardHeader className="p-0">
@@ -250,12 +292,15 @@ export function KickoffChecklist({
               readiness
             </CardTitle>
             <CardDescription className="mt-1">
-              Track essential project information in the existing project flow.
-              Supporting documents stay in project files.
+              {isPortal
+                ? checklist.skipped
+                  ? "This checklist was skipped. You can still update its shared items; other project details remain read-only."
+                  : "Update the shared checklist with your project team. Other project details remain read-only."
+                : "Track essential project information in the existing project flow. Supporting documents stay in project files."}
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {!isCreationFlow && (
+            {!isCreationFlow && !isPortal && (
               <Button
                 type="button"
                 variant="ghost"
@@ -267,7 +312,7 @@ export function KickoffChecklist({
                 Collapse
               </Button>
             )}
-            {!checklist.skipped && (
+            {!checklist.skipped && !isPortal && (
               <AlertDialog
                 open={skipDialogOpen}
                 onOpenChange={setSkipDialogOpen}
@@ -308,14 +353,14 @@ export function KickoffChecklist({
                 </AlertDialogContent>
               </AlertDialog>
             )}
-            {!isCreationFlow && !checklist.skipped && (
+            {!isCreationFlow && (!checklist.skipped || isPortal) && (
               <Button
                 type="button"
                 size="sm"
                 onClick={save}
-                disabled={!canEdit || saveChecklist.isPending}
+                disabled={!canEdit || isSaving}
               >
-                {saveChecklist.isPending ? "Saving…" : "Save checklist"}
+                {isSaving ? "Saving…" : isPortal ? "Save updates" : "Save checklist"}
               </Button>
             )}
           </div>
@@ -333,7 +378,7 @@ export function KickoffChecklist({
             >
               Project type
             </Label>
-            {canEdit ? (
+            {canEdit && !isPortal ? (
               <Select
                 value={selectedProjectType || "unselected"}
                 onValueChange={changeProjectType}
@@ -388,7 +433,7 @@ export function KickoffChecklist({
           </div>
         </div>
 
-        {checklist.skipped ? (
+        {checklist.skipped && !isPortal ? (
           <div className="flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50/70 p-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex gap-3">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
@@ -404,7 +449,7 @@ export function KickoffChecklist({
                 </p>
               </div>
             </div>
-            {canEdit && (
+            {canEdit && !isPortal && (
               <Button
                 type="button"
                 variant="outline"
@@ -421,7 +466,14 @@ export function KickoffChecklist({
           <div className="space-y-5">
             {groups.map(group => (
               <section key={group.id} className="space-y-2.5">
-                <h3 className="text-sm font-semibold">{group.title}</h3>
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold">{group.title}</h3>
+                  {canEdit && !isPortal && !group.items.some(item => item.label === "Other") && (
+                    <Button type="button" size="sm" variant="outline" onClick={() => addOtherItem(group.id)}>
+                      <Plus className="mr-1.5 h-3.5 w-3.5" /> Add Other
+                    </Button>
+                  )}
+                </div>
                 <div className="divide-y rounded-lg border">
                   {group.items.map(item => {
                     const state = checklist.items[item.id] ?? {

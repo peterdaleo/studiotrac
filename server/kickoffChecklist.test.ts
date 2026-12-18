@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyPublicKickoffItemUpdates,
   buildKickoffFollowupDescription,
   createDefaultKickoffChecklist,
+  doesKickoffShareTokenCoverProject,
   getKickoffChecklistGroups,
   getPendingKickoffItems,
   hasWaivedItemsWithoutReason,
@@ -96,5 +98,70 @@ describe("StudioTrac kickoff checklist", () => {
     expect(
       buildKickoffFollowupDescription(checklist, "new_building")
     ).toBeNull();
+  });
+
+  it("normalizes one fixed-label Other item per known heading and includes it in PM follow-up", () => {
+    const checklist = createDefaultKickoffChecklist();
+    checklist.customItems = [
+      { id: "other_12345678", groupId: "goals_scope" },
+      { id: "other_abcdefgh", groupId: "goals_scope" },
+      { id: "not-other-id", groupId: "site_existing_conditions" },
+      { id: "other_87654321", groupId: "unknown-heading" },
+    ];
+    const normalized = normalizeKickoffChecklist(checklist);
+    expect(normalized.customItems).toEqual([
+      { id: "other_12345678", groupId: "goals_scope" },
+    ]);
+    expect(getKickoffChecklistGroups(null, normalized.customItems)
+      .find(group => group.id === "goals_scope")?.items.at(-1))
+      .toEqual({ id: "other_12345678", label: "Other" });
+    expect(getPendingKickoffItems(normalized, null).some(({ item }) => item.id === "other_12345678")).toBe(true);
+    expect(buildKickoffFollowupDescription(normalized, null)).toContain("Project Goals & Scope: Other");
+  });
+
+  it("accepts only visible item-field patches, preserves checklist controls, and requires waiver reasons", () => {
+    const checklist = createDefaultKickoffChecklist();
+    checklist.skipped = true;
+    checklist.customItems = [{ id: "other_12345678", groupId: "goals_scope" }];
+    checklist.items["other_12345678"] = { status: "pending", details: "Before update" };
+    const applied = applyPublicKickoffItemUpdates(checklist, null, {
+      "other_12345678": { status: "complete", details: "Client supplied detail" },
+    });
+    expect(applied.ok).toBe(true);
+    if (applied.ok) {
+      expect(applied.checklist.skipped).toBe(true);
+      expect(applied.checklist.customItems).toEqual(checklist.customItems);
+      expect(applied.checklist.items["other_12345678"]).toEqual({
+        status: "complete", reason: "", details: "Client supplied detail",
+      });
+    }
+    expect(applyPublicKickoffItemUpdates(checklist, null, {
+      "new_building.site_control": { status: "complete" },
+    })).toEqual({ ok: false, reason: "item" });
+    expect(applyPublicKickoffItemUpdates(checklist, null, {
+      "universal.client_contacts": { status: "complete", projectType: "addition" } as any,
+    })).toEqual({ ok: false, reason: "patch" });
+    expect(applyPublicKickoffItemUpdates(checklist, null, {
+      "universal.client_contacts": { status: "waived", reason: " " },
+    })).toEqual({ ok: false, reason: "waiver" });
+  });
+
+  it("limits checklist share links to their exact project or same-organization client", () => {
+    const project = { id: 7, clientName: "Acme", organizationId: 42 };
+    expect(doesKickoffShareTokenCoverProject(
+      { projectId: 7, clientName: null, organizationId: 42 }, project,
+    )).toBe(true);
+    expect(doesKickoffShareTokenCoverProject(
+      { projectId: 8, clientName: null, organizationId: 42 }, project,
+    )).toBe(false);
+    expect(doesKickoffShareTokenCoverProject(
+      { projectId: null, clientName: "Acme", organizationId: 42 }, project,
+    )).toBe(true);
+    expect(doesKickoffShareTokenCoverProject(
+      { projectId: null, clientName: "Other Client", organizationId: 42 }, project,
+    )).toBe(false);
+    expect(doesKickoffShareTokenCoverProject(
+      { projectId: null, clientName: "Acme", organizationId: 99 }, project,
+    )).toBe(false);
   });
 });

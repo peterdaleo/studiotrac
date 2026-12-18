@@ -10,8 +10,14 @@ vi.mock("@/lib/trpc", () => ({
     useUtils: () => ({
       projects: { get: { invalidate: vi.fn() } },
       tasks: { list: { invalidate: vi.fn() } },
+      portal: { getProject: { invalidate: vi.fn() } },
     }),
     projects: {
+      saveKickoffChecklist: {
+        useMutation: () => ({ mutate: vi.fn(), isPending: false }),
+      },
+    },
+    portal: {
       saveKickoffChecklist: {
         useMutation: () => ({ mutate: vi.fn(), isPending: false }),
       },
@@ -59,6 +65,7 @@ describe("kickoff checklist presentation", () => {
     expect(markup).toContain("Skip checklist");
     expect(markup).toContain("Relevant information (optional)");
     expect(markup).toContain("Project sponsor is the facilities director.");
+    expect(markup.match(/Add Other/g)).toHaveLength(7);
     expect(markup).not.toContain("Save checklist");
   });
 
@@ -79,5 +86,34 @@ describe("kickoff checklist presentation", () => {
 
     expect(markup).toContain("Project sponsor is the facilities director.");
     expect(markup).not.toContain("<textarea");
+  });
+
+  it("renders an expanded editable shared checklist in the client portal without PM-only controls", () => {
+    const checklist = createDefaultKickoffChecklist();
+    checklist.customItems = [{ id: "other_12345678", groupId: "goals_scope" }];
+    checklist.items["other_12345678"] = {
+      status: "complete",
+      details: "Client provided the additional scope note.",
+    };
+    const markup = renderToStaticMarkup(
+      React.createElement(KickoffChecklist, {
+        mode: "portal",
+        portalToken: "token",
+        projectId: 7,
+        projectType: "addition",
+        checklistValue: checklist,
+        canEdit: true,
+      })
+    );
+
+    expect(markup).toContain("Kickoff readiness");
+    expect(markup).toContain("Save updates");
+    expect(markup).toContain("Update the shared checklist with your project team");
+    expect(markup).toContain("Other project details remain read-only");
+    expect(markup).toContain("Client provided the additional scope note.");
+    expect(markup).toContain("Relevant information (optional)");
+    expect(markup).not.toContain("Skip checklist");
+    expect(markup).not.toContain("Add Other");
+    expect(markup).not.toContain('id="kickoff-project-type-7"');
   });
 });
