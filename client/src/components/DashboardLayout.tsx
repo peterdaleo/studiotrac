@@ -55,6 +55,7 @@ import TrialBanner from "@/components/TrialBanner";
 import TrialExpiredScreen from "@/components/TrialExpiredScreen";
 import { canManageBilling, type BillingPrincipal } from "@shared/billingAccess";
 import { useTaskAssignmentNotifications } from "@/hooks/useTaskAssignmentNotifications";
+import { useTimerStartReminder } from "@/hooks/useTimerStartReminder";
 
 export function shouldShowBillingNavigation(
   user: BillingPrincipal | null | undefined,
@@ -189,6 +190,7 @@ function DashboardLayoutContent({
     refetchInterval: 10000,
   });
   useTaskAssignmentNotifications(user, setLocation);
+  useTimerStartReminder(user, setLocation);
 
   // Fetch team members to find the current user's own profile page
   const { data: teamMembers } = trpc.teamMembers.list.useQuery();
