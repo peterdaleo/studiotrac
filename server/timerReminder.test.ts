@@ -33,12 +33,13 @@ describe("project timer reminder schedule", () => {
     expect(secondReminder.schedule.nextReminderAt).toBe(loadedAt + 45 * 60 * 1000);
   });
 
-  it("sends only one reminder after a delayed or backgrounded interval and keeps cadence aligned", () => {
+  it("waits another 15 minutes after a delayed or backgrounded reminder", () => {
     const loadedAt = 0;
     const first = createTimerReminderSchedule(loadedAt);
     const delayed = evaluateTimerReminder(first, 52 * 60 * 1000, false);
     expect(delayed.shouldNotify).toBe(true);
-    expect(delayed.schedule.nextReminderAt).toBe(60 * 60 * 1000);
+    expect(delayed.schedule.nextReminderAt).toBe(67 * 60 * 1000);
+    expect(evaluateTimerReminder(delayed.schedule, 60 * 60 * 1000, false).shouldNotify).toBe(false);
   });
 
   it("suppresses reminders if a timer is running at the due time", () => {

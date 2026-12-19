@@ -1428,7 +1428,7 @@ export const appRouter = router({
       if (ctx.user.role !== "admin" && ctx.user.role !== "pm" && entry.userId !== ctx.user.id) throw new TRPCError({ code: "FORBIDDEN", message: "You can only delete your own time entries" });
       return db.deleteTimeEntry(input.id);
     }),
-    activeTimer: protectedProcedure.query(({ ctx }) => db.getActiveTimer(ctx.user.id, ctx.organizationId)),
+    activeTimer: protectedProcedure.query(async ({ ctx }) => (await db.getActiveTimer(ctx.user.id, ctx.organizationId)) ?? null),
     allActiveTimers: protectedProcedure.query(({ ctx }) =>
       ctx.organizationId == null ? [] : db.getAllActiveTimers(ctx.organizationId)),
     startTimer: protectedProcedure.input(z.object({

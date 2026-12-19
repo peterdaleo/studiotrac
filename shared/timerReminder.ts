@@ -36,10 +36,9 @@ export function evaluateTimerReminder(
     return { schedule, shouldNotify: false };
   }
 
-  const elapsedIntervals = Math.floor((now - schedule.nextReminderAt) / TIMER_REMINDER_REPEAT_INTERVAL_MS) + 1;
   return {
     schedule: {
-      nextReminderAt: schedule.nextReminderAt + elapsedIntervals * TIMER_REMINDER_REPEAT_INTERVAL_MS,
+      nextReminderAt: now + TIMER_REMINDER_REPEAT_INTERVAL_MS,
       timerStarted: false,
     },
     shouldNotify: true,

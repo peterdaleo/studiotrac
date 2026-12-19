@@ -2186,7 +2186,7 @@ export async function deleteTimeEntry(id: number) {
 export async function getActiveTimer(userId: number, orgId: number) {
   requireOrganizationId(orgId);
   const db = await getDb();
-  if (!db) return undefined;
+  if (!db) throw new Error("Database not available");
   const result = await db
     .select()
     .from(timeEntries)

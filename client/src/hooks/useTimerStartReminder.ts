@@ -46,9 +46,12 @@ export function useTimerStartReminder(user: Principal, navigate: (path: string) 
   // If a timer is already running on initial load or starts during this app
   // session, remember that fact so stopping it later does not restart reminders.
   useEffect(() => {
-    if (userId === null || !activeTimer.isSuccess) return;
+    // An idle query must not advance the schedule: it could be the first
+    // successful response after a deadline, when a reminder is still due.
+    // Ignore cached timer data belonging to a previous signed-in user.
+    if (userId === null || !activeTimer.isSuccess || activeTimer.data?.userId !== userId) return;
     const session = sessionRef.current;
-    const result = evaluateTimerReminder(session.schedule, Date.now(), activeTimer.data != null);
+    const result = evaluateTimerReminder(session.schedule, Date.now(), true);
     if (result.schedule !== session.schedule) {
       session.schedule = result.schedule;
       setScheduleRevision((revision) => revision + 1);
@@ -64,6 +67,8 @@ export function useTimerStartReminder(user: Principal, navigate: (path: string) 
     let dueTimeout: ReturnType<typeof setTimeout> | undefined;
     let retryTimeout: ReturnType<typeof setTimeout> | undefined;
     let checking = false;
+    let disposed = false;
+    const isHidden = () => document.visibilityState === "hidden";
 
     const clearScheduledChecks = () => {
       if (dueTimeout) clearTimeout(dueTimeout);
@@ -74,17 +79,20 @@ export function useTimerStartReminder(user: Principal, navigate: (path: string) 
 
     const armNextReminder = () => {
       if (dueTimeout) clearTimeout(dueTimeout);
-      if (session.schedule.timerStarted) return;
+      if (disposed || session.schedule.timerStarted) return;
       dueTimeout = setTimeout(() => void checkForReminder(), Math.max(0, session.schedule.nextReminderAt - Date.now()));
     };
 
     const retryAfterQueryError = () => {
+      if (disposed) return;
       if (retryTimeout) clearTimeout(retryTimeout);
       retryTimeout = setTimeout(() => void checkForReminder(), TIMER_REMINDER_ERROR_RETRY_MS);
     };
 
     const checkForReminder = async () => {
-      if (checking || session.schedule.timerStarted) return;
+      // A toast shown in a background tab can disappear before anyone sees it.
+      // Catch up when the tab becomes visible instead.
+      if (disposed || checking || session.schedule.timerStarted || isHidden()) return;
       if (Date.now() < session.schedule.nextReminderAt) {
         armNextReminder();
         return;
@@ -95,13 +103,17 @@ export function useTimerStartReminder(user: Principal, navigate: (path: string) 
         // Confirm against the server at the due time so a newly-started timer
         // cannot trigger a stale reminder.
         const result = await activeTimerRef.current.refetch();
-        if (sessionRef.current !== session) return;
+        if (disposed || sessionRef.current !== session || isHidden()) return;
         if (!result.isSuccess) {
           retryAfterQueryError();
           return;
         }
+        if (result.data != null && result.data.userId !== userId) {
+          retryAfterQueryError();
+          return;
+        }
 
-        const evaluated = evaluateTimerReminder(session.schedule, Date.now(), result.data != null);
+        const evaluated = evaluateTimerReminder(session.schedule, Date.now(), result.data?.userId === userId);
         session.schedule = evaluated.schedule;
         if (session.schedule.timerStarted) {
           clearScheduledChecks();
@@ -123,7 +135,7 @@ export function useTimerStartReminder(user: Principal, navigate: (path: string) 
         }
         armNextReminder();
       } catch {
-        if (sessionRef.current === session) retryAfterQueryError();
+        if (!disposed && sessionRef.current === session) retryAfterQueryError();
       } finally {
         checking = false;
       }
@@ -138,6 +150,7 @@ export function useTimerStartReminder(user: Principal, navigate: (path: string) 
     document.addEventListener("visibilitychange", onVisibilityChange);
 
     return () => {
+      disposed = true;
       clearScheduledChecks();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };

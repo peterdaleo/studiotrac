@@ -15,6 +15,26 @@ function caller() {
 
 afterEach(() => vi.restoreAllMocks());
 
+describe("timeEntries.activeTimer route", () => {
+  it("returns null, not undefined, when the current user has no active timer", async () => {
+    const getActiveTimer = vi.spyOn(db, "getActiveTimer").mockResolvedValue(undefined);
+    await expect(caller().timeEntries.activeTimer()).resolves.toBeNull();
+    expect(getActiveTimer).toHaveBeenCalledWith(11, 42);
+  });
+
+  it("returns the active timer scoped to the current user and organization", async () => {
+    const timer = { id: 123, userId: 11, organizationId: 42 } as any;
+    const getActiveTimer = vi.spyOn(db, "getActiveTimer").mockResolvedValue(timer);
+    await expect(caller().timeEntries.activeTimer()).resolves.toEqual(timer);
+    expect(getActiveTimer).toHaveBeenCalledWith(11, 42);
+  });
+
+  it("propagates database failures rather than reporting an idle timer", async () => {
+    vi.spyOn(db, "getActiveTimer").mockRejectedValue(new Error("Database not available"));
+    await expect(caller().timeEntries.activeTimer()).rejects.toThrow("Database not available");
+  });
+});
+
 describe("timeEntries.startTimer route", () => {
   it("validates the requested project, stops the previous timer, then creates the requested timer", async () => {
     const order: string[] = [];
